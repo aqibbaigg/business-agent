@@ -1,0 +1,3 @@
+# Business Agent — extra packages for development (tests)
+-r requirements.txt
+pytest==9.1.1

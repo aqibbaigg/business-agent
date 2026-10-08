@@ -100,7 +100,7 @@ using the app, and every page refreshes when they finish.
 
 ```powershell
 # One-time setup: copy .env.example to .env and set PGPASSWORD
-pip install pyreadr streamlit plotly openpyxl
+pip install -r requirements.txt           # exact package versions (requirements-dev.txt adds pytest)
 cd scripts
 python check_dataset_readiness.py --all                                    # what each dataset supports
 python load_dataset.py ..\config\mappings\complete_journey.toml --reset    # load the warehouse (~2-3 min)
@@ -112,6 +112,18 @@ python scripts/check_database.py          # health check: expect 0 failed
 `--reset` drops the warehouse and rebuilds it from the raw files — this
 **erases any rows added to the database since**. Without `--reset` the loader
 refuses to touch a warehouse that already holds data.
+
+### Tests
+
+```powershell
+pip install -r requirements-dev.txt
+pytest                    # 73 tests; the 10 marked "db" need PostgreSQL and a finished pipeline run
+pytest -m "not db"        # the 63 that need no database (model logic, app helpers, colour contrast, wiring)
+```
+
+The database tests also run `scripts/check_database.py` and open every app page
+headless. A guard test fails if `app/style.css` or `app/fx.js` ever contains
+text that Streamlit's HTML sanitizer would silently drop.
 
 ## What's here
 
@@ -165,6 +177,15 @@ complete weeks after lag warm-up.
 Two forecast safeguards: the calendar moves forward with each forecast week,
 and a forecast week is capped at the product's best week on record (recursive
 forecasts can otherwise compound, e.g. a product ending on its holiday peak).
+
+**Likely ranges.** Every forecast (each week, and the 7/30/90-day totals) has
+an 80% range. `train_and_evaluate.py` re-runs the whole 12-week forecast from
+4 past start weeks, each with a model trained only on earlier weeks, and sizes
+the range from how far real sales landed (slower and faster sellers
+separately). Checked on start weeks left out of the sizing, the ranges caught
+80% / 79% / 79% of real 7 / 30 / 90-day sales. They are wide (median 30-day
+range ≈ 2× the forecast): weekly grocery sales swing with promotions the data
+doesn't include yet. Weekly forecasts: `demand_forecast_weekly`.
 With one year of history the model can't learn yearly seasonality, so treat
 forecasts for strongly seasonal products after a holiday peak with caution.
 
@@ -182,6 +203,19 @@ generate_scorecard.py    # one row per household + priority follow-up flag
   window). The cutoff is calculated from the data (last sale − 60 days =
   2017-11-02), not typed in. 229 of 2,451 households (9.3%) churn. The earlier
   120-day window left only 4.4% churners — too few for the model to learn from.
+- **Scores look forward.** The model learns from behaviour up to the cutoff;
+  every household is then scored on its behaviour up to the **last day of data
+  (2018-01-01)**, rows the model never trained on (`customer_features_current`).
+  So `churn_risk_score` = chance of no purchase in the next 60 days: about 208
+  households (8.5%) expected. Segments and CLV use the same current features.
+  Tenure is capped at the longest value seen at the cutoff: it counts from the
+  first purchase *in the data*, so without the cap 2,158 households would look
+  older on the scoring date than anyone in training, lowering every score.
+- **Every score has its reasons** (`customer_churn_reasons`): how much each of
+  7 factors (how often and how much they buy, recent trend, recency, tenure,
+  departments, discount use, visit regularity) pushes the risk up or down
+  compared with an average household — exact coefficient × standardised value
+  for logistic regression, SHAP values for tree models.
 - The spend-tier feature is calculated from spend **inside the feature window
   only**; a full-year tier would include the label window and leak the answer.
 - Models are compared with 5-fold cross-validation (every household predicted
@@ -197,7 +231,7 @@ generate_scorecard.py    # one row per household + priority follow-up flag
   | Top 20% | 490 | 33% | 71% |
 
   Random guessing would be right 9% of the time.
-- Priority follow-up = above-median spend **and** High/Medium risk (25
+- Priority follow-up = above-median spend **and** High/Medium risk (30
   households), sorted by `value_at_risk` (spend × churn probability).
 - Top churn drivers: estimated minimum profit, frequency, order-count trend, recency.
 
@@ -235,4 +269,13 @@ Power BI's **Get Data → Folder**. `fact_sales_flat.csv` has 1.44M rows (about
 
 ## Remaining roadmap
 
-AI Intelligence (LLM + RAG) → AI Business Advisor → Owner Dashboard.
+1. **Actionable results** — done: forward-looking churn scores with reasons,
+   forecast ranges, git, pinned requirements, automated tests.
+2. **The AI layer** — "Ask Business Agent" chat (Claude with read-only tools over
+   the analytics tables, so every number comes from the database) and an AI
+   Advisor weekly brief.
+3. **Ready for clients** — login and roles, scheduled runs and incremental
+   loads, email digest, PDF reports, Docker deployment.
+4. **More accuracy and value** — promotions / campaign / coupon data, basket
+   analysis, reorder planner, real cost upload, profit-aware discount advice,
+   model health tracking.

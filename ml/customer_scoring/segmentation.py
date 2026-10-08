@@ -1,6 +1,9 @@
 """
 Business Agent — Customer Scoring
 Segmentation (plan Section 7): RFM analysis + K-Means clustering
+
+Segments describe customers as they are on the last day of data
+(customer_features_current), the same date the churn scores are for.
 """
 
 import pandas as pd
@@ -67,7 +70,7 @@ def kmeans_clusters(df):
 
 
 def main():
-    df = read_table("customer_features")
+    df = read_table("customer_features_current")
     df = rfm_scores(df)
     df["rfm_segment"] = df.apply(rfm_segment_label, axis=1)
     df, cluster_profile = kmeans_clusters(df)

@@ -24,6 +24,18 @@ How the model is chosen and used (rebuilt for rare churn):
     The evaluation report lists, for several call-list sizes, how many of those
     households really churned (precision) and what share of all churners the
     list catches (recall), measured on the cross-validated predictions.
+  * Scoring looks forward. The model learns from behaviour up to the cutoff and
+    whether the household then went quiet; the scores it writes come from each
+    household's behaviour up to the LAST day of data (customer_features_current),
+    so churn_risk_score = chance of no purchase in the next LABEL_WINDOW_DAYS.
+    Those feature rows were never used in training, so the scores are not
+    in-sample.
+  * Every score comes with its reasons (customer_churn_reasons): how much each
+    factor pushes this household's risk up or down compared with an average
+    household. Logistic regression: coefficient x standardised value, exact;
+    tree models: SHAP values. Related inputs are added up into one factor
+    (trips, spend and profit together are "how often and how much they buy"),
+    so correlated inputs explain risk together instead of cancelling out.
 """
 
 import json
@@ -45,12 +57,13 @@ from sklearn.preprocessing import StandardScaler
 from xgboost import XGBClassifier
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from db import read_table, write_table  # noqa: E402
+from db import WAREHOUSE_SCHEMA, read_sql, read_table, write_table  # noqa: E402
 from settings import SETTINGS  # noqa: E402
 
 MODEL_DIR = "../../models"
 REPORT_PATH = "../../reports/churn_model_evaluation.json"
 SCORES_TABLE = "customer_churn_scores"
+REASONS_TABLE = "customer_churn_reasons"
 
 TARGET = "churned"
 DROP_COLS = ["customer_id", TARGET]
@@ -59,16 +72,32 @@ SEED = SETTINGS["general"]["random_seed"]
 HIGH_TIER_SHARE = SETTINGS["customer_scoring"]["high_risk_share"]
 MEDIUM_TIER_SHARE = SETTINGS["customer_scoring"]["medium_risk_share"]
 CALL_LIST_SHARES = SETTINGS["customer_scoring"]["call_list_shares"]
+LABEL_WINDOW_DAYS = SETTINGS["customer_scoring"]["label_window_days"]
+
+# Model inputs grouped into the factors a person would name. A name ending in "_" is a prefix (the one-hot
+# spend-tier columns). Inputs that match no factor are reported together as "other".
+FACTORS = {
+    "activity":   ("How often and how much they buy", ("frequency", "monetary_net", "est_min_gross_profit",
+                                                       "avg_order_value", "est_cost_coverage_pct", "seg_")),
+    "trend":      ("Visits and basket size lately", ("order_count_trend", "aov_trend_pct")),
+    "recency":    ("Days since last purchase", ("recency_days",)),
+    "tenure":     ("Time as a customer", ("tenure_days",)),
+    "variety":    ("Departments shopped", ("n_categories_purchased",)),
+    "discounts":  ("Discount use", ("avg_discount_pct",)),
+    "regularity": ("How regular their visits are", ("purchase_consistency_std",)),
+}
 
 
-def load():
-    df = read_table("customer_features")
-    # purchase_consistency_std is NaN for single-order customers — fill with a
-    # large value (maximally inconsistent) rather than dropping the row
-    df["purchase_consistency_std"] = df["purchase_consistency_std"].fillna(
-        df["purchase_consistency_std"].max() * 1.5 if df["purchase_consistency_std"].notna().any() else 999
-    )
-    return df
+def load(table="customer_features", fill=None):
+    """Features with purchase_consistency_std filled in (NaN for single-order customers: a large value =
+    maximally inconsistent, rather than dropping the row). Returns (frame, fill value used); pass the
+    training fill value when loading the scoring features so both are treated the same."""
+    df = read_table(table)
+    col = df["purchase_consistency_std"]
+    if fill is None:
+        fill = col.max() * 1.5 if col.notna().any() else 999
+    df["purchase_consistency_std"] = col.fillna(fill)
+    return df, fill
 
 
 def candidates(pos_weight):
@@ -118,17 +147,58 @@ def summarize(y, scores):
     }
 
 
-def feature_importance(name, fitted, X):
-    if name == "logistic_regression":
-        coefs = fitted.named_steps["logisticregression"].coef_[0]
-        return sorted(zip(X.columns, np.abs(coefs).tolist()), key=lambda x: -x[1]), "|standardized coefficient|"
+def shap_matrix(fitted, X):
+    """SHAP values for the churn class, shape (rows, features), whatever the SHAP version returns."""
     values = shap.TreeExplainer(fitted).shap_values(X)
     if isinstance(values, list):          # older SHAP: [class0, class1]
         values = values[1]
     values = np.array(values)
     if values.ndim == 3:                  # newer SHAP: (samples, features, classes)
         values = values[:, :, 1]
+    return values
+
+
+def feature_importance(name, fitted, X):
+    if name == "logistic_regression":
+        coefs = fitted.named_steps["logisticregression"].coef_[0]
+        return sorted(zip(X.columns, np.abs(coefs).tolist()), key=lambda x: -x[1]), "|standardized coefficient|"
+    values = shap_matrix(fitted, X)
     return sorted(zip(X.columns, np.abs(values).mean(axis=0).tolist()), key=lambda x: -x[1]), "mean |SHAP value|"
+
+
+def contributions(name, fitted, X):
+    """How much each input pushes each household's risk up (+) or down (-) compared with an average
+    household, on the model's log-odds scale. Logistic regression: coefficient x standardised value
+    (exact: they add up to the score's log-odds minus the intercept). Tree models: SHAP values."""
+    if name == "logistic_regression":
+        scaler = fitted.named_steps["standardscaler"]
+        coefs = fitted.named_steps["logisticregression"].coef_[0]
+        return pd.DataFrame(scaler.transform(X) * coefs, columns=X.columns, index=X.index)
+    return pd.DataFrame(shap_matrix(fitted, X), columns=X.columns, index=X.index)
+
+
+def factor_columns(columns):
+    """{factor: [model inputs]} following FACTORS; unmatched inputs go to "other"."""
+    def matches(col, names):
+        return any(col == n or (n.endswith("_") and col.startswith(n)) for n in names)
+    groups = {key: [c for c in columns if matches(c, names)] for key, (_, names) in FACTORS.items()}
+    taken = {c for cols in groups.values() for c in cols}
+    groups["other"] = [c for c in columns if c not in taken]
+    return {k: v for k, v in groups.items() if v}
+
+
+def reasons_table(customer_ids, contrib):
+    """Long table: one row per household and factor, the factor's push on risk, ranked by size."""
+    by_factor = pd.DataFrame({k: contrib[cols].sum(axis=1) for k, cols in factor_columns(contrib.columns).items()})
+    by_factor.insert(0, "customer_id", np.asarray(customer_ids))
+    long = by_factor.melt(id_vars="customer_id", var_name="factor", value_name="contribution")
+    long["factor_label"] = long.factor.map(lambda k: FACTORS[k][0] if k in FACTORS else "Other signals")
+    long["effect"] = np.where(long.contribution > 0, "raises risk", "lowers risk")
+    long["rank"] = (long.contribution.abs().groupby(long.customer_id)
+                    .rank(ascending=False, method="first").astype(int))
+    long["contribution"] = long.contribution.round(4)
+    return long.sort_values(["customer_id", "rank"])[
+        ["customer_id", "rank", "factor", "factor_label", "contribution", "effect"]]
 
 
 def risk_tiers(scores):
@@ -139,7 +209,7 @@ def risk_tiers(scores):
 
 
 def main():
-    df = load()
+    df, fill = load()
     feature_cols = [c for c in df.columns if c not in DROP_COLS]
     X, y = df[feature_cols], df[TARGET]
     print(f"Households: {len(y)}  |  churned: {int(y.sum())} ({y.mean():.1%})  |  "
@@ -164,10 +234,21 @@ def main():
     # Final model on every household, with calibrated probabilities
     final = CalibratedClassifierCV(candidates(pos_weight(y))[best], method="sigmoid", cv=N_FOLDS)
     final.fit(X, y)
-    scores = final.predict_proba(X)[:, 1]
+
+    # Score every household on its behaviour up to the last day of data: rows the model never saw
+    current, _ = load("customer_features_current", fill)
+    X_now = current.reindex(columns=feature_cols, fill_value=0)   # a spend tier can be empty on one date
+    scores = final.predict_proba(X_now)[:, 1]
+    last_day = pd.Timestamp(read_sql(f"SELECT MAX(transaction_date) AS d FROM {WAREHOUSE_SCHEMA}.fact_sales")
+                            .d.iloc[0]).normalize()
+    trained_as_of = last_day - pd.Timedelta(days=LABEL_WINDOW_DAYS)
+    print(f"\nTrained on behaviour up to {trained_as_of.date()}; scored on behaviour up to {last_day.date()} "
+          f"(chance of no purchase in the next {LABEL_WINDOW_DAYS} days)")
+    print(f"Expected to stop buying: {scores.sum():.0f} of {len(scores)} households ({scores.mean():.1%})")
 
     raw = candidates(pos_weight(y))[best].fit(X, y)   # uncalibrated fit, for explanations only
     importance, importance_kind = feature_importance(best, raw, X)
+    reasons = reasons_table(current.customer_id, contributions(best, raw, X_now))
     print(f"\nTop 8 features driving churn risk ({importance_kind}):")
     for feat, val in importance[:8]:
         print(f"  {feat:<28} {val:.4f}")
@@ -182,6 +263,9 @@ def main():
     with open(REPORT_PATH, "w") as f:
         json.dump({
             "cutoff_context": "See feature_engineering.py (cutoff = last sale date - LABEL_WINDOW_DAYS)",
+            "trained_as_of": str(trained_as_of.date()), "scored_as_of": str(last_day.date()),
+            "score_meaning": f"chance of no purchase in the {LABEL_WINDOW_DAYS} days after the scoring date",
+            "scored_households": int(len(scores)), "expected_churners": round(float(scores.sum()), 1),
             "households": int(len(y)), "churners": int(y.sum()), "churn_rate": round(float(base_rate), 4),
             "evaluation": f"{N_FOLDS}-fold stratified cross-validation, out-of-fold predictions",
             "selection_metric": "pr_auc",
@@ -200,7 +284,7 @@ def main():
                 f"{MODEL_DIR}/churn_model.pkl")
 
     rank_pct, tier = risk_tiers(scores)
-    scored = df[["customer_id"]].copy()
+    scored = current[["customer_id"]].copy()
     scored["churn_risk_score"] = scores.round(4)
     scored["risk_rank_pct"] = (rank_pct * 100).round(2)
     scored["risk_tier"] = tier
@@ -208,6 +292,12 @@ def main():
     write_table(scored, SCORES_TABLE)
     print(f"\nChurn risk scores for all {len(scored)} households saved to business_agent_analytics.{SCORES_TABLE}")
     print(f"High-risk (call list) households: {(scored.risk_tier == 'High').sum()}")
+
+    write_table(reasons, REASONS_TABLE)
+    top = reasons[reasons["rank"] == 1]
+    print(f"Reasons for every score saved to business_agent_analytics.{REASONS_TABLE}; the strongest factor is")
+    for label, n in top.factor_label.value_counts().head(4).items():
+        print(f"  {label:<36} for {n} households")
 
 
 if __name__ == "__main__":

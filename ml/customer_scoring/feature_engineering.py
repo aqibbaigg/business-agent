@@ -22,7 +22,15 @@ Features (per Section 8's suggested feature list):
     - Spend tier, calculated from spend INSIDE the trailing window only. A tier
       from full-period spend would include the label window and leak the answer.
 
-Output: business_agent_analytics.customer_features (PostgreSQL)
+Two feature sets are built with the same code:
+    customer_features          as of the cutoff (last sale - LABEL_WINDOW_DAYS), with the
+                               churned label: what the churn model learns from and is tested on
+    customer_features_current  as of the last day of data, no label (the future isn't known):
+                               what customers are scored on, so the risk score answers "who may
+                               stop buying in the next LABEL_WINDOW_DAYS", not a period that is
+                               already over. Segments and CLV use it too.
+
+Output: business_agent_analytics.customer_features, customer_features_current (PostgreSQL)
 """
 
 import pandas as pd
@@ -35,6 +43,7 @@ from db import WAREHOUSE_SCHEMA, read_sql, read_table, write_table  # noqa: E402
 from settings import SETTINGS  # noqa: E402
 
 OUT_TABLE = "customer_features"
+CURRENT_TABLE = "customer_features_current"
 
 TRAILING_WINDOW_DAYS = SETTINGS["customer_scoring"]["history_window_days"]
 LABEL_WINDOW_DAYS = SETTINGS["customer_scoring"]["label_window_days"]
@@ -53,8 +62,14 @@ def load_data():
     return sales, items, customers, products
 
 
+def scoring_date(sales):
+    """The last day of data: customers are scored as of this day."""
+    return sales.transaction_date.max().normalize()
+
+
 def cutoff_date(sales):
-    return sales.transaction_date.max().normalize() - pd.Timedelta(days=LABEL_WINDOW_DAYS)
+    """Training cutoff: the label window (cutoff, cutoff + LABEL_WINDOW_DAYS] ends on the last day of data."""
+    return scoring_date(sales) - pd.Timedelta(days=LABEL_WINDOW_DAYS)
 
 
 def spend_tier(values):
@@ -64,7 +79,16 @@ def spend_tier(values):
                      ["High Value", "Upper Mid", "Lower Mid"], default="Low Value")
 
 
-def build_features(sales, items, customers, products, CUTOFF_DATE):
+def tenure_cap(sales):
+    """Longest tenure observable at the training cutoff. Tenure counts from a customer's first purchase IN
+    THE DATA, so a long-standing customer's tenure is just "time since the data starts": on the scoring
+    date (LABEL_WINDOW_DAYS later) nearly everyone would look that much more loyal than anyone the model
+    learned from (measured: 2,158 of 2,451 households beyond the training range, lowering every score).
+    Capping at this value keeps the training features unchanged and the scoring features comparable."""
+    return (cutoff_date(sales) - sales.transaction_date.min().normalize()).days
+
+
+def build_features(sales, items, customers, products, CUTOFF_DATE, max_tenure_days=None):
     window_start = CUTOFF_DATE - pd.Timedelta(days=TRAILING_WINDOW_DAYS)
     mid_point = CUTOFF_DATE - pd.Timedelta(days=TRAILING_WINDOW_DAYS / 2)
 
@@ -145,6 +169,9 @@ def build_features(sales, items, customers, products, CUTOFF_DATE):
             })
         features = pd.concat([features, pd.DataFrame(pad_rows)], ignore_index=True)
 
+    if max_tenure_days is not None:
+        features["tenure_days"] = features.tenure_days.clip(upper=max_tenure_days)
+
     features["segment"] = spend_tier(features.monetary_net)
     features = pd.get_dummies(features, columns=["segment"], prefix="seg", dtype=int)
 
@@ -166,13 +193,22 @@ def main():
     print(f"Cutoff date: {CUTOFF_DATE.date()}  |  Trailing window: {TRAILING_WINDOW_DAYS}d  "
           f"|  Label window: {LABEL_WINDOW_DAYS}d")
 
-    features = build_features(sales, items, customers, products, CUTOFF_DATE)
+    MAX_TENURE = tenure_cap(sales)
+    features = build_features(sales, items, customers, products, CUTOFF_DATE, MAX_TENURE)
     features = build_labels(sales, features, CUTOFF_DATE)
 
     write_table(features, OUT_TABLE)
     print(f"\nBuilt features for {len(features)} customers")
     print(f"Churn rate in label window: {features.churned.mean():.1%}")
     print(f"Saved to business_agent_analytics.{OUT_TABLE}")
+
+    # the same features as of the last day of data: what customers are scored on
+    SCORING_DATE = scoring_date(sales)
+    current = build_features(sales, items, customers, products, SCORING_DATE, MAX_TENURE)
+    write_table(current, CURRENT_TABLE)
+    print(f"\nScoring date: {SCORING_DATE.date()} (last day of data): features for {len(current)} customers "
+          f"(tenure capped at {MAX_TENURE} days, the longest seen at the training cutoff)")
+    print(f"Saved to business_agent_analytics.{CURRENT_TABLE}")
 
 
 if __name__ == "__main__":

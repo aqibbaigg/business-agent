@@ -1,0 +1,19 @@
+"""run_full_pipeline.STEPS is the single list of steps; the health check must know every table they write."""
+from conftest import ROOT, load_module
+
+pipeline = load_module("run_full_pipeline.py", "pipeline_under_test")
+health = load_module("scripts/check_database.py", "check_database_under_test")
+
+
+def test_every_step_script_exists():
+    for folder, script, *_ in pipeline.STEPS:
+        assert (ROOT / folder / script).exists(), f"{folder}/{script}"
+
+
+def test_every_result_table_is_health_checked():
+    written = {t for *_, writes in pipeline.STEPS for t in writes}
+    assert written <= set(health.ANALYTICS_TABLES), sorted(written - set(health.ANALYTICS_TABLES))
+
+
+def test_validation_runs_last():
+    assert pipeline.STEPS[-1][1] == "validate_data_sync.py"

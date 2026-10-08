@@ -34,6 +34,9 @@ roll_windows    = [4, 8, 12]     # rolling mean / std windows, in weeks
 horizon_weeks   = 12             # 90-day forecast; 7 and 30 days are read off the same series
 backtest_folds  = 4
 fold_size_weeks = 4              # each backtest fold tests 4 weeks, walking forward
+interval_level   = 0.80          # likely range: in testing, this share of real outcomes landed inside it
+interval_origins = 4             # past start weeks the whole 12-week forecast is re-run from to measure its error
+                                 #   (4 weeks apart, each with a model trained only on the weeks before it)
 
 [profit]
 opportunity_top_n    = 500       # products by revenue considered for the discount-spend list

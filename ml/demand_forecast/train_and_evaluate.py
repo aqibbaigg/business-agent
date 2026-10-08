@@ -8,6 +8,15 @@ performance rather than complexity.
 
 Evaluation (Section 21): MAE, RMSE, MAPE — reported per-fold via walk-forward
 validation (never a random split — that would leak future weeks into training).
+
+Likely ranges: the walk-forward folds score one week ahead with the real lags
+known. The live forecast runs 12 weeks ahead, feeding its own predictions back
+in, so its error grows with the horizon. recursive_backtest() therefore re-runs
+that exact recursion (generate_forecast.forecast_product) from INTERVAL_ORIGINS
+past start weeks, each with the chosen model trained only on the weeks before
+it, and records how far real sales landed from the forecast. The quantiles of
+that error become the forecast's likely range; their hit rate is checked on
+start weeks left out of the sizing (interval_coverage).
 """
 
 import pandas as pd
@@ -32,6 +41,16 @@ TARGET = "quantity"
 DROP_COLS = ["product_id", "week_start", "quantity", "net_sales", "est_min_gross_profit"]
 N_BACKTEST_FOLDS = SETTINGS["demand_forecast"]["backtest_folds"]
 FOLD_SIZE_WEEKS = SETTINGS["demand_forecast"]["fold_size_weeks"]
+HORIZON_WEEKS = SETTINGS["demand_forecast"]["horizon_weeks"]
+INTERVAL_LEVEL = SETTINGS["demand_forecast"]["interval_level"]
+INTERVAL_ORIGINS = SETTINGS["demand_forecast"]["interval_origins"]
+
+MODEL_BUILDERS = {
+    "lightgbm": lambda: LGBMRegressor(n_estimators=300, max_depth=6, learning_rate=0.05,
+                                      min_child_samples=10, verbosity=-1, random_state=42),
+    "xgboost": lambda: XGBRegressor(n_estimators=300, max_depth=6, learning_rate=0.05,
+                                    random_state=42, verbosity=0),
+}
 
 
 def load_features():
@@ -114,6 +133,61 @@ def walk_forward_backtest(df, feature_cols, model_builder, model_name):
     return avg
 
 
+def recursive_backtest(df, feature_cols, model_name):
+    """Re-run the live 12-week forecast from past start weeks; one row per product, start week and
+    horizon (each single week ahead, and the 7/30/90-day totals) with the forecast and what really sold."""
+    from generate_forecast import HORIZONS, RECENT_WEEKS, forecast_product, seller_bands  # the live recursion
+
+    weeks = sorted(df.week_start.unique())
+    starts = [len(weeks) - HORIZON_WEEKS - k * FOLD_SIZE_WEEKS for k in range(INTERVAL_ORIGINS)]
+    starts = [s for s in starts if s > 12]                       # enough history to train on
+    rows = []
+    for s in starts:
+        train = df[df.week_start < weeks[s]].sort_values(["product_id", "week_start"])
+        ahead = df[df.week_start.isin(weeks[s:s + HORIZON_WEEKS])].sort_values(["product_id", "week_start"])
+        model = MODEL_BUILDERS[model_name]() if model_name in MODEL_BUILDERS else None
+        if model is not None:
+            model.fit(train[feature_cols], train[TARGET])
+        actual = {pid: g[TARGET].values for pid, g in ahead.groupby("product_id")}
+        histories = {pid: h.reset_index(drop=True) for pid, h in train.groupby("product_id") if len(h) >= 12}
+        bands = seller_bands({pid: h[TARGET].tail(RECENT_WEEKS).mean() for pid, h in histories.items()})
+        for pid, hist in histories.items():
+            sold = actual.get(pid)
+            if sold is None or len(sold) < HORIZON_WEEKS:
+                continue
+            fc = [f["forecast_qty"] for f in
+                  forecast_product(pid, hist, model, None if model is not None else model_name, feature_cols)]
+            base = {"start": str(pd.Timestamp(weeks[s]).date()), "product_id": pid, "band": bands[pid]}
+            rows += [{**base, "kind": "week", "h": str(i + 1), "forecast": fc[i], "actual": float(sold[i])}
+                     for i in range(HORIZON_WEEKS)]
+            rows += [{**base, "kind": "total", "h": name, "forecast": sum(fc[:n]), "actual": float(sold[:n].sum())}
+                     for name, n in HORIZONS.items()]
+    return pd.DataFrame(rows)
+
+
+def interval_quantiles(samples, level=INTERVAL_LEVEL):
+    """{kind: {horizon: {band: [lo, hi]}}}: the middle `level` of log((actual + 1) / (forecast + 1))."""
+    tail = (1 - level) / 2
+    s = samples.assign(r=np.log((samples.actual + 1) / (samples.forecast + 1)))
+    q = {}
+    for (kind, h, band), g in s.groupby(["kind", "h", "band"]):
+        q.setdefault(kind, {}).setdefault(h, {})[band] = [round(float(g.r.quantile(tail)), 4),
+                                                          round(float(g.r.quantile(1 - tail)), 4)]
+    return q
+
+
+def interval_coverage(samples, level=INTERVAL_LEVEL):
+    """Honest hit rate of the ranges: size them without one start week, test on that start week, repeat."""
+    from generate_forecast import apply_range
+    hits = {}
+    for start in samples.start.unique():
+        q = interval_quantiles(samples[samples.start != start], level)
+        for row in samples[(samples.start == start) & (samples.kind == "total")].itertuples():
+            lo, hi = apply_range(row.forecast, q["total"][row.h][row.band])
+            hits.setdefault(row.h, []).append(lo <= row.actual <= hi)
+    return {h: round(float(np.mean(v)), 3) for h, v in hits.items()}
+
+
 def main():
     df = load_features()
     feature_cols = get_feature_cols(df)
@@ -129,20 +203,10 @@ def main():
     results["moving_average"] = walk_forward_backtest(df, feature_cols, None, "moving_average")
 
     print("Backtesting: LightGBM...")
-    results["lightgbm"] = walk_forward_backtest(
-        df, feature_cols,
-        lambda: LGBMRegressor(n_estimators=300, max_depth=6, learning_rate=0.05,
-                               min_child_samples=10, verbosity=-1, random_state=42),
-        "lightgbm",
-    )
+    results["lightgbm"] = walk_forward_backtest(df, feature_cols, MODEL_BUILDERS["lightgbm"], "lightgbm")
 
     print("Backtesting: XGBoost...")
-    results["xgboost"] = walk_forward_backtest(
-        df, feature_cols,
-        lambda: XGBRegressor(n_estimators=300, max_depth=6, learning_rate=0.05,
-                              random_state=42, verbosity=0),
-        "xgboost",
-    )
+    results["xgboost"] = walk_forward_backtest(df, feature_cols, MODEL_BUILDERS["xgboost"], "xgboost")
 
     print("\n=== Model Comparison (avg across backtest folds) ===")
     print(f"{'Model':<18}{'MAE':>10}{'RMSE':>10}{'MAPE %':>10}")
@@ -152,25 +216,39 @@ def main():
     best_model_name = min(results, key=lambda k: results[k]["avg_mae"])
     print(f"\nBest model by MAE: {best_model_name}")
 
+    # Likely ranges: re-run the 12-week forecast from past start weeks and measure its real error
+    print(f"\nMeasuring likely ranges: the 12-week forecast re-run from {INTERVAL_ORIGINS} past start weeks...")
+    samples = recursive_backtest(df, feature_cols, best_model_name)
+    intervals = None
+    if len(samples) and samples.start.nunique() >= 2:
+        intervals = {"level": INTERVAL_LEVEL, "quantiles": interval_quantiles(samples),
+                     "coverage": interval_coverage(samples), "start_weeks": sorted(samples.start.unique()),
+                     "products": int(samples.product_id.nunique()),
+                     "method": "quantiles of log((actual + 1) / (forecast + 1)) from the recursive backtest, "
+                               "per week ahead and per horizon total, slower and faster sellers separately"}
+        print(f"  {len(samples):,} forecast-vs-actual cases from start weeks {', '.join(intervals['start_weeks'])}")
+        print(f"  {INTERVAL_LEVEL:.0%} range hit rate on start weeks left out of the sizing: "
+              + ", ".join(f"{h} {v:.0%}" for h, v in intervals["coverage"].items()))
+    else:
+        print("  Not enough history for at least two start weeks; forecasts will have no ranges.")
+
     # Save evaluation report
     import os
     os.makedirs("../../reports", exist_ok=True)
     with open(REPORT_PATH, "w") as f:
-        json.dump({"results": results, "selected_model": best_model_name}, f, indent=2)
+        json.dump({"results": results, "selected_model": best_model_name,
+                   "intervals": {k: v for k, v in (intervals or {}).items() if k != "quantiles"} or None},
+                  f, indent=2)
     print(f"Evaluation report saved to {REPORT_PATH}")
 
     # Train the selected model on ALL data and save it for forecasting
-    if best_model_name in ("lightgbm", "xgboost"):
+    if best_model_name in MODEL_BUILDERS:
         os.makedirs(MODEL_DIR, exist_ok=True)
         X_all, y_all = df[feature_cols], df[TARGET]
-        if best_model_name == "lightgbm":
-            final_model = LGBMRegressor(n_estimators=300, max_depth=6, learning_rate=0.05,
-                                         min_child_samples=10, verbosity=-1, random_state=42)
-        else:
-            final_model = XGBRegressor(n_estimators=300, max_depth=6, learning_rate=0.05,
-                                        random_state=42, verbosity=0)
+        final_model = MODEL_BUILDERS[best_model_name]()
         final_model.fit(X_all, y_all)
-        joblib.dump({"model": final_model, "feature_cols": feature_cols}, f"{MODEL_DIR}/demand_forecast_model.pkl")
+        joblib.dump({"model": final_model, "feature_cols": feature_cols, "intervals": intervals},
+                    f"{MODEL_DIR}/demand_forecast_model.pkl")
         print(f"Final {best_model_name} model retrained on full history and saved to "
               f"{MODEL_DIR}/demand_forecast_model.pkl")
     else:
@@ -182,7 +260,8 @@ def main():
         # run, which is a worse failure mode than an honest baseline.
         os.makedirs(MODEL_DIR, exist_ok=True)
         joblib.dump(
-            {"model": None, "baseline_method": best_model_name, "feature_cols": feature_cols},
+            {"model": None, "baseline_method": best_model_name, "feature_cols": feature_cols,
+             "intervals": intervals},
             f"{MODEL_DIR}/demand_forecast_model.pkl",
         )
         print(f"A baseline ({best_model_name}) outperformed both ML models — investigate "

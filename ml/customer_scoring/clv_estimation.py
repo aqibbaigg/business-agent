@@ -17,6 +17,9 @@ this much, on the share of spend the estimate covers (est_cost_coverage_pct).
 
 monthly_churn_hazard is derived from the churn model's risk score, rescaled
 to a monthly probability from the model's LABEL_WINDOW_DAYS window.
+
+Both inputs are as of the last day of data: profit from customer_features_current
+and the forward-looking churn score, so CLV is the value still to come.
 """
 
 import pandas as pd
@@ -37,7 +40,7 @@ MIN_MONTHLY_HAZARD = 1 / MAX_LIFETIME_MONTHS  # floor so lifetime never exceeds 
 
 
 def main():
-    features = read_table("customer_features")
+    features = read_table("customer_features_current")
     scores = read_table("customer_churn_scores")
 
     df = features[["customer_id", "est_min_gross_profit", "est_cost_coverage_pct"]].merge(

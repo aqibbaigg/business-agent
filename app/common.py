@@ -136,8 +136,16 @@ def warehouse_summary():
 
 
 def scoring_cutoff():
+    """Training cutoff: the churn model learned from behaviour up to this day and whether each customer
+    then bought again in the following label window (which ends on the last day of data)."""
     s = warehouse_summary()
     return pd.Timestamp(s.date_to) - pd.Timedelta(days=SETTINGS["customer_scoring"]["label_window_days"])
+
+
+def scoring_date():
+    """Customers are scored on their behaviour up to the last day of data: the risk score is the chance
+    of no purchase in the label window AFTER this day."""
+    return pd.Timestamp(warehouse_summary().date_to).normalize()
 
 
 @st.cache_data(show_spinner=False)

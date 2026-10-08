@@ -39,8 +39,9 @@ _spec = importlib.util.spec_from_file_location("pipeline", Path(__file__).resolv
 pipeline = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(pipeline)
 ANALYTICS_TABLES = [
-    "demand_features", "demand_forecast_output",
-    "customer_features", "customer_churn_scores", "customer_segments", "customer_clv", "customer_scorecard",
+    "demand_features", "demand_forecast_output", "demand_forecast_weekly",
+    "customer_features", "customer_features_current", "customer_churn_scores", "customer_churn_reasons",
+    "customer_segments", "customer_clv", "customer_scorecard",
     "profit_by_category", "profit_by_segment", "profit_by_product", "high_revenue_high_discount_products",
     "monthly_margin_waterfall", "price_elasticity_by_category",
     "discount_optimization_recommendations", "margin_leakage_report",
@@ -251,14 +252,27 @@ def check_analytics(r, mods):
         r.line("WARN", f"{len(missing)} result table(s) missing: {', '.join(missing)} — run run_full_pipeline.py")
 
     A = ANALYTICS_SCHEMA
-    customer_tables = ["customer_features", "customer_churn_scores", "customer_clv", "customer_segments",
-                       "customer_scorecard"]
+    customer_tables = ["customer_features", "customer_features_current", "customer_churn_scores", "customer_clv",
+                       "customer_segments", "customer_scorecard"]
     consistency = [
         ("Every scored customer has churn, CLV and scorecard rows",
          f"SELECT COUNT(DISTINCT n) FROM (SELECT COUNT(*) n FROM {A}.customer_features UNION ALL "
+         f"SELECT COUNT(*) FROM {A}.customer_features_current UNION ALL "
          f"SELECT COUNT(*) FROM {A}.customer_churn_scores UNION ALL SELECT COUNT(*) FROM {A}.customer_clv UNION ALL "
          f"SELECT COUNT(*) FROM {A}.customer_segments UNION ALL SELECT COUNT(*) FROM {A}.customer_scorecard) x", 1,
          customer_tables),
+        ("Every churn score comes with its reasons",
+         f"SELECT (SELECT COUNT(*) FROM {A}.customer_churn_scores) - "
+         f"(SELECT COUNT(DISTINCT customer_id) FROM {A}.customer_churn_reasons)", 0,
+         ["customer_churn_scores", "customer_churn_reasons"]),
+        ("Weekly forecast has every forecast week of every product",
+         f"SELECT (SELECT COUNT(*) FROM {A}.demand_forecast_output) * "
+         f"(SELECT MAX(step_week) FROM {A}.demand_forecast_weekly) - (SELECT COUNT(*) FROM {A}.demand_forecast_weekly)",
+         0, ["demand_forecast_output", "demand_forecast_weekly"]),
+        ("Forecast ranges contain the forecast (low <= forecast <= high)",
+         f"SELECT COUNT(*) FROM {A}.demand_forecast_weekly "
+         f"WHERE forecast_low > forecast_qty OR forecast_high < forecast_qty OR forecast_low < 0", 0,
+         ["demand_forecast_weekly"]),
         ("Scored customers all exist in the warehouse",
          f"SELECT COUNT(*) FROM {A}.customer_scorecard s LEFT JOIN {W}.dim_customer c USING (customer_id) "
          f"WHERE c.customer_id IS NULL", 0, ["customer_scorecard"]),

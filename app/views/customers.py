@@ -6,20 +6,23 @@ import streamlit as st
 
 import common as c
 
-sc, feats, seg = c.table("customer_scorecard"), c.table("customer_features"), c.table("customer_segments")
+sc, seg = c.table("customer_scorecard"), c.table("customer_segments")
+feats, feats_now = c.table("customer_features"), c.table("customer_features_current")   # training / today
+reasons = c.table("customer_churn_reasons")
 cur = c.currency()
 cs = c.SETTINGS["customer_scoring"]
-cutoff = c.scoring_cutoff()
+cutoff, scored_on = c.scoring_cutoff(), c.scoring_date()
+days = cs["label_window_days"]
 ev = c.read_json(c.REPORTS / "churn_model_evaluation.json") or {}
 _best = ev.get("results", {}).get(ev.get("selected_model"), {})
 
 c.page_header(
     "customers", "Customers",
-    "Which customers are likely to <b>stop buying</b>, how <b>valuable</b> each one is, and which "
-    "<b>groups</b> they fall into.",
+    f"Which customers are likely to <b>stop buying in the next {days} days</b>, how <b>valuable</b> each one "
+    f"is, why, and which <b>groups</b> they fall into.",
     icon="users", eyebrow="Churn · segments · lifetime value",
     chips=[f"{c.fmt_int(len(sc))} customers scored" if sc is not None else None,
-           f"Scored as of {c.friendly_date(cutoff)}",
+           f"Scored as of {c.friendly_date(scored_on)} · next {days} days",
            f"Churn model ROC-AUC {_best['roc_auc']:.2f}" if "roc_auc" in _best else None])
 
 SEGMENT_MEANING = {
@@ -42,14 +45,16 @@ else:
     k = st.columns(5)
     k[0].metric("Customers", c.fmt_int(len(sc)), icon=":material/group:", help="Customers scored by the churn model")
     if "churn_rate" in ev:
-        k[1].metric("Stopped buying", f"{ev['churn_rate'] * 100:.1f}%", icon=":material/person_remove:",
-                    help=f"Share of customers with no purchase in the {cs['label_window_days']} days after "
-                         f"{c.friendly_date(cutoff)}: what the model learns to predict")
-    k[2].metric("High risk", c.fmt_int((sc.risk_tier == "High").sum()), icon=":material/warning:",
+        k[1].metric(f"Stopped buying, last {days} days", f"{ev['churn_rate'] * 100:.1f}%",
+                    icon=":material/person_remove:",
+                    help=f"Share of customers with no purchase in the {days} days after {c.friendly_date(cutoff)}: "
+                         f"the period the model learned from and was tested on")
+    k[2].metric(f"Expected to stop, next {days} days", c.fmt_int(round(sc.churn_risk_score.sum())),
+                icon=":material/trending_down:",
+                help=f"Sum of every customer's chance of no purchase in the {days} days after "
+                     f"{c.friendly_date(scored_on)} ({sc.churn_risk_score.mean():.1%} of customers)")
+    k[3].metric("High risk", c.fmt_int((sc.risk_tier == "High").sum()), icon=":material/warning:",
                 help=f"Top {cs['high_risk_share']:.0%} of customers by predicted risk: the call list")
-    k[3].metric("Median value", c.fmt_money(sc.projected_min_clv.median(), cur), icon=":material/savings:",
-                help="Median projected minimum lifetime value: profit over the customer's expected remaining "
-                     "lifetime")
     k[4].metric("Priority list", c.fmt_int(sc.priority_flag.astype(bool).sum()), icon=":material/flag:",
                 help="Above-median spend AND high or medium churn risk")
 
@@ -164,7 +169,7 @@ else:
                     + (" &nbsp; :violet-badge[:material/flag: Priority follow-up]" if bool(r.priority_flag) else ""))
         m = st.columns(3)
         m[0].metric("Chance of stopping", f"{r.churn_risk_score:.0%}",
-                    help=f"Probability of no purchase in the {cs['label_window_days']} days after the cutoff")
+                    help=f"Probability of no purchase in the {days} days after {c.friendly_date(scored_on)}")
         m[1].metric("Lifetime value (min.)", c.fmt_money(r.projected_min_clv, cur),
                     help="Projected minimum profit over the customer's expected remaining lifetime")
         m[2].metric("Value at risk", c.fmt_money(r.value_at_risk, cur),
@@ -174,32 +179,85 @@ else:
                     + (f" — {SEGMENT_MEANING[r.rfm_segment].lower()}" if r.rfm_segment in SEGMENT_MEANING else "")
                     + f" &nbsp;·&nbsp; **Spend tier:** {r.customer_segment}")
 
-        if feats is not None and "churned" in feats:
-            f = feats[feats.customer_id == pick]
-            if len(f):
-                f = f.iloc[0]
-                measures = [("recency_days", "Days since last purchase", True, "{:.0f}"),
-                            ("frequency", "Shopping trips", False, "{:.0f}"),
-                            ("monetary_net", "Spend", False, cur + "{:,.0f}"),
-                            ("avg_order_value", "Spend per trip", False, cur + "{:,.2f}"),
-                            ("n_categories_purchased", "Departments shopped", False, "{:.0f}"),
-                            ("order_count_trend", "Trips: last 90 days minus the 90 before", False, "{:+.0f}"),
-                            ("tenure_days", "Days as a customer", False, "{:.0f}")]
+        f = feats_now[feats_now.customer_id == pick] if feats_now is not None else pd.DataFrame()
+        f = f.iloc[0] if len(f) else None
+        rs = reasons[reasons.customer_id == pick] if reasons is not None else pd.DataFrame()
+        if f is not None and len(rs):
+            hist_days, half = cs["history_window_days"], cs["history_window_days"] // 2
+            when = c.friendly_date(scored_on)
+            since_start = (cutoff - pd.Timestamp(c.warehouse_summary().date_from)).days   # tenure cap (see pipeline)
+
+            def detail(key):
+                """The customer's own numbers behind a factor, in plain words."""
+                if key == "activity":
+                    trips = f"{f.frequency:.0f} trip{'' if f.frequency == 1 else 's'}"
+                    return f"{trips} and {c.fmt_money(f.monetary_net, cur)} spent in the last {hist_days} days"
+                if key == "trend":
+                    return (f"{f.order_count_trend:+.0f} trips in the last {half} days compared with the {half} before; "
+                            f"spend per trip {f.aov_trend_pct:+.0f}%")
+                if key == "recency":
+                    return f"last purchase {f.recency_days:.0f} days before {when}"
+                if key == "tenure":
+                    return ("a customer since the data begins" if f.tenure_days >= since_start
+                            else f"first purchase {f.tenure_days:.0f} days ago")
+                if key == "variety":
+                    return f"{f.n_categories_purchased:.0f} departments shopped"
+                if key == "discounts":
+                    return f"average discount {f.avg_discount_pct:.1f}%"
+                if key == "regularity":
+                    return ("only one trip, so no visit pattern yet" if pd.isna(f.purchase_consistency_std)
+                            else f"days between trips vary by about {f.purchase_consistency_std:.0f}")
+                return "other inputs combined"
+
+            st.markdown(f"**Why this score** · what pushes this customer's risk up or down compared with an "
+                        f"average customer (behaviour in the {hist_days} days before {when})")
+            a, b = st.columns([1.15, 1])
+            ups = rs[rs.contribution > 0.05].sort_values("contribution", ascending=False).head(3)
+            downs = rs[rs.contribution < -0.05].sort_values("contribution").head(2)
+            lines = [f"- :orange-badge[:material/arrow_upward: raises risk] **{x.factor_label}**: {c.esc(detail(x.factor))}"
+                     for x in ups.itertuples()]
+            lines += [f"- :blue-badge[:material/arrow_downward: lowers risk] **{x.factor_label}**: "
+                      f"{c.esc(detail(x.factor))}" for x in downs.itertuples()]
+            a.markdown("\n".join(lines) if lines else "No single factor stands out: this customer looks like an "
+                                                      "average customer.")
+            order = rs.sort_values("contribution")
+            fig = go.Figure(go.Bar(
+                x=order.contribution, y=order.factor_label, orientation="h",
+                marker_color=[c.ORANGE if v > 0 else c.BLUE for v in order.contribution],
+                customdata=[detail(k_) for k_ in order.factor],
+                hovertemplate="<b>%{y}</b><br>%{customdata}<extra></extra>"))
+            c.style(fig, height=56 + 30 * len(order), title="What moves this customer's score")
+            fig.update_xaxes(showticklabels=False, zeroline=True, zerolinecolor=c.AXIS, zerolinewidth=1,
+                             title_text="← lowers risk          raises risk →", title_font=dict(size=12, color=c.MUTED))
+            fig.update_layout(bargap=0.3, margin=dict(l=8, r=8, t=44, b=34))
+            with b:
+                c.show(fig, key="customer_reasons")
+            st.caption("Orange pushes the chance of stopping up, blue pulls it down; the longer the bar, the stronger "
+                       "the push. These are the model's own weights for this customer, not a rule of thumb.")
+
+        if f is not None and feats is not None and "churned" in feats:
+            with st.expander("Compare with typical customers"):
+                measures = [("recency_days", "Days since last purchase", "{:.0f}"),
+                            ("frequency", "Shopping trips", "{:.0f}"),
+                            ("monetary_net", "Spend", cur + "{:,.0f}"),
+                            ("avg_order_value", "Spend per trip", cur + "{:,.2f}"),
+                            ("n_categories_purchased", "Departments shopped", "{:.0f}"),
+                            ("order_count_trend", f"Trips: last {cs['history_window_days'] // 2} days minus the "
+                                                  f"{cs['history_window_days'] // 2} before", "{:+.0f}")]
                 stayed = feats[feats.churned == 0].median(numeric_only=True)
                 left_ = feats[feats.churned == 1].median(numeric_only=True)
                 rows = []
-                for col, name, _, fmt in measures:
+                for col, name, fmt in measures:
                     if col not in f:
                         continue
                     v, s_, l_ = f[col], stayed[col], left_[col]
                     like = "customers who left" if abs(v - l_) < abs(v - s_) else "customers who stayed"
-                    rows.append({"Measure": name, "This customer": fmt.format(v), "Typical customer who stayed":
+                    rows.append({"Measure": name, "This customer, now": fmt.format(v), "Typical customer who stayed":
                                  fmt.format(s_), "Typical customer who left": fmt.format(l_), "Looks like": like})
-                st.markdown(f"**How this customer compares** (behaviour in the {cs['history_window_days']} days "
-                            f"before {c.friendly_date(cutoff)})")
                 st.table(pd.DataFrame(rows), hide_index=True, border="horizontal")
-                st.caption("A comparison, not the model's exact reasoning: the risk score combines all of these "
-                           "(and more) at once.")
+                st.caption(f"This customer: the {cs['history_window_days']} days before {c.friendly_date(scored_on)}. "
+                           f"Typical customers: the {cs['history_window_days']} days before "
+                           f"{c.friendly_date(cutoff)}, split by whether they then bought again within {days} days.")
 
     # --- risk tiers ---------------------------------------------------------
     c.section("Risk tiers", "Who to contact first", icon="bar")
@@ -230,6 +288,10 @@ else:
                            "call_list_high_risk.csv", mime="text/csv", icon=":material/download:")
 
     with st.expander("How good is the churn model?"):
+        st.caption(f"How it was tested: the model saw behaviour up to {c.friendly_date(cutoff)} and predicted who "
+                   f"would not buy again by {c.friendly_date(scored_on)}; every customer was predicted by a model that "
+                   f"never saw them (cross-validation). The scores on this page apply that model to behaviour up to "
+                   f"{c.friendly_date(scored_on)}, so they look {days} days ahead.")
         res = ev.get("results", {})
         names = {"logistic_regression": "Logistic regression", "random_forest": "Random forest", "xgboost": "XGBoost"}
         a, b = st.columns(2)
@@ -286,7 +348,7 @@ if seg is not None and len(seg):
     c.section("Customer segments", "Groups by how recently, how often and how much they buy"
               + (f" · {tier.lower()}-risk customers only" if tier else ""), icon="pie")
     st.caption(f"Customers grouped by how recently, how often and how much they bought (RFM), in the "
-               f"{cs['history_window_days']} days before {c.friendly_date(cutoff)}.")
+               f"{cs['history_window_days']} days before {c.friendly_date(scored_on)}.")
     s = seg.groupby("rfm_segment").agg(customers=("customer_id", "size"), recency=("recency_days", "mean"),
                                        trips=("frequency", "mean"), spend=("monetary_net", "mean"))
     s = s.sort_values("spend", ascending=False)

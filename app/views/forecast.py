@@ -6,9 +6,13 @@ import streamlit as st
 import common as c
 
 fc, feats = c.table("demand_forecast_output"), c.table("demand_features")
+weekly = c.table("demand_forecast_weekly")
 cfg = c.SETTINGS["demand_forecast"]
 ev = c.read_json(c.REPORTS / "demand_forecast_evaluation.json") or {}
 res, chosen = ev.get("results", {}), ev.get("selected_model")
+iv = ev.get("intervals") or {}
+has_ranges = fc is not None and "forecast_30d_low" in fc and fc.forecast_30d_low.notna().any()
+level = f"{iv.get('level', cfg.get('interval_level', 0.8)):.0%}"
 MODEL_NAMES = {"seasonal_naive": "Repeat last week", "moving_average": "Average of last 4 weeks",
                "lightgbm": "LightGBM", "xgboost": "XGBoost"}
 
@@ -48,29 +52,51 @@ pid = {v: k_ for k_, v in label.items()}[choice]
 row = fc[fc.product_id == pid].iloc[0]
 hist = feats[feats.product_id == pid].sort_values("week_start")
 
-# weekly view of the forecast: week 1 = 7-day figure; weeks 2-4 and 5-12 spread evenly
 last = pd.Timestamp(hist.week_start.max())
-weeks = [last + pd.Timedelta(weeks=i) for i in range(1, 13)]
-per_week = [row.forecast_7d] + [(row.forecast_30d - row.forecast_7d) / 3] * 3 + \
-           [(row.forecast_90d - row.forecast_30d) / 8] * 8
+wk = weekly[weekly.product_id == pid].sort_values("step_week") if weekly is not None else pd.DataFrame()
+if len(wk):                                       # the forecast week by week, with its likely range
+    weeks, per_week = list(pd.to_datetime(wk.week_start)), list(wk.forecast_qty)
+else:                                             # older run: spread the 7/30/90-day totals over their weeks
+    weeks = [last + pd.Timedelta(weeks=i) for i in range(1, 13)]
+    per_week = [row.forecast_7d] + [(row.forecast_30d - row.forecast_7d) / 3] * 3 + \
+               [(row.forecast_90d - row.forecast_30d) / 8] * 8
 
 m = st.columns(4)
 m[0].metric("Next 7 days", c.fmt_int(row.forecast_7d), icon=":material/today:")
 m[1].metric("Next 30 days", c.fmt_int(row.forecast_30d), icon=":material/date_range:")
 m[2].metric("Next 90 days", c.fmt_int(row.forecast_90d), icon=":material/calendar_month:")
 m[3].metric("Average week, last 12 weeks", c.fmt_int(hist.quantity.tail(12).mean()), icon=":material/history:")
+if has_ranges:
+    st.caption(f":material/swap_vert: **Likely range ({level})** · "
+               + " · ".join(f"{name} {c.fmt_int(row[f'forecast_{k}_low'])}–{c.fmt_int(row[f'forecast_{k}_high'])}"
+                            for k, name in (("7d", "7 days"), ("30d", "30 days"), ("90d", "90 days"))))
 
 fig = go.Figure()
 fig.add_scatter(x=hist.week_start, y=hist.quantity, name="Units sold", mode="lines+markers",
                 line=dict(color=c.BLUE, width=2), marker=dict(size=7),
                 hovertemplate="Week of %{x|%d %b %Y}<br>%{y:,.0f} units<extra></extra>")
-fig.add_scatter(x=[last] + weeks, y=[hist.quantity.iloc[-1]] + per_week, name="Forecast", mode="lines+markers",
+if len(wk) and wk.forecast_low.notna().any():     # band first, so the forecast line draws on top of it
+    fig.add_scatter(x=weeks, y=list(wk.forecast_high), mode="lines", line=dict(width=0), hoverinfo="skip",
+                    showlegend=False)
+    fig.add_scatter(x=weeks, y=list(wk.forecast_low), mode="lines", line=dict(width=0), fill="tonexty",
+                    fillcolor="rgba(235, 104, 52, 0.13)", name=f"Likely range ({level})", hoverinfo="skip")
+fig.add_scatter(x=[last, weeks[0]], y=[hist.quantity.iloc[-1], per_week[0]], mode="lines", hoverinfo="skip",
+                showlegend=False, line=dict(color=c.ORANGE, width=2, dash="dash"))      # joins history to forecast
+ranged = len(wk) and wk.forecast_low.notna().any()
+fig.add_scatter(x=weeks, y=per_week, name="Forecast", mode="lines+markers",
                 line=dict(color=c.ORANGE, width=2, dash="dash"), marker=dict(size=7),
-                hovertemplate="Week of %{x|%d %b %Y}<br>%{y:,.0f} units (forecast)<extra></extra>")
+                customdata=[[c.fmt_int(lo), c.fmt_int(hi)] for lo, hi in zip(wk.forecast_low, wk.forecast_high)]
+                if ranged else None,
+                hovertemplate="Week of %{x|%d %b %Y}<br>%{y:,.0f} units (forecast)"
+                              + ("<br>likely %{customdata[0]}–%{customdata[1]}" if ranged else "") + "<extra></extra>")
 fig.add_vline(x=last, line_width=1, line_color=c.AXIS)
-c.show(c.style(fig, height=360, title="Units per week: history and forecast", legend=True, y_title="Units"))
-st.caption("The forecast gives 7-, 30- and 90-day totals; here they are spread evenly across the weeks they cover. "
-           "A week is never forecast above the product's best week on record.")
+c.style(fig, height=360, title="Units per week: history and forecast", legend=True, y_title="Units")
+fig.update_layout(legend_traceorder="normal")       # a filled band would otherwise reverse the legend
+c.show(fig)
+st.caption((f"Shaded: the likely range. When this forecast was re-run from past weeks, {level} of real weeks landed "
+            f"inside it. " if len(wk) and wk.forecast_low.notna().any() else
+            "The forecast gives 7-, 30- and 90-day totals; here they are spread evenly across the weeks they cover. ")
+           + "A week is never forecast above the product's best week on record.")
 
 fig = go.Figure(go.Bar(x=hist.week_start, y=hist.avg_discount_pct, marker_color=c.BLUE,
                        hovertemplate="Week of %{x|%d %b %Y}<br>%{y:.1f}% average discount<extra></extra>"))
@@ -91,14 +117,21 @@ with right:
     show = fc[["product_name", "category", "sku", "forecast_7d", "forecast_30d", "forecast_90d"]].rename(columns={
         "product_name": "Product", "category": "Category", "sku": "SKU",
         "forecast_7d": "Next 7 days", "forecast_30d": "Next 30 days", "forecast_90d": "Next 90 days"})
+    export = show.copy()
+    if has_ranges:
+        show["30-day range"] = [f"{lo:,.0f}–{hi:,.0f}" for lo, hi in zip(fc.forecast_30d_low, fc.forecast_30d_high)]
+        for k_, name in (("7d", "7 days"), ("30d", "30 days"), ("90d", "90 days")):
+            export[f"{name} low"], export[f"{name} high"] = fc[f"forecast_{k_}_low"], fc[f"forecast_{k_}_high"]
     st.dataframe(show, hide_index=True, height=380,
                  column_config={"Product": st.column_config.TextColumn(width="medium"),
                                 "Category": st.column_config.TextColumn(width="small"),
                                 "SKU": st.column_config.TextColumn(width="small"),
+                                "30-day range": st.column_config.TextColumn(
+                                    width="small", help=f"Likely range ({level}) of the 30-day forecast"),
                                 **{k_: st.column_config.NumberColumn(k_.replace("Next ", ""), format="%.0f",
                                                                      width="small")
                                    for k_ in ("Next 7 days", "Next 30 days", "Next 90 days")}})
-    st.download_button("Download the forecast (CSV)", show.to_csv(index=False), "demand_forecast.csv",
+    st.download_button("Download the forecast (CSV)", export.to_csv(index=False), "demand_forecast.csv",
                        mime="text/csv", icon=":material/download:")
 
 # --- how good / what drives it -------------------------------------------------
@@ -115,6 +148,12 @@ with st.expander("How accurate is it, and what drives it?"):
             c.show(c.style(fig, height=300, title="Average error (lower is better)", y_title="Units"))
             st.caption(f"Blue = the model in use ({MODEL_NAMES.get(chosen, chosen)}). Tested walk-forward: hide a "
                        f"block of weeks, forecast it, compare.")
+            cov = iv.get("coverage") or {}
+            if cov:
+                st.markdown(f"**Likely ranges** · the whole 12-week forecast was re-run from "
+                            f"{len(iv.get('start_weeks', []))} past start weeks; the {level} range then caught "
+                            + ", ".join(f"**{v:.0%}** of real {h.replace('d', '-day')} totals" for h, v in cov.items())
+                            + " (measured on start weeks left out when sizing the range).")
 
     @st.cache_data(show_spinner=False)
     def importance():
