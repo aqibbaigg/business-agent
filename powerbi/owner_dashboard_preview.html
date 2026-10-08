@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Business Agent — Owner Dashboard Preview</title>
+<style>
+  :root {
+    --bg: #14161b;
+    --panel: #1c1f26;
+    --panel-border: #2a2e37;
+    --text: #e9e7e2;
+    --muted: #8b8f99;
+    --steel: #6c93b8;
+    --rust: #c97a3d;
+    --good: #6fa787;
+    --risk: #c1594b;
+    --grid: #262a32;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: "IBM Plex Sans", "Segoe UI", -apple-system, sans-serif;
+    font-variant-numeric: tabular-nums;
+  }
+  header {
+    padding: 28px 40px 0;
+    border-bottom: 1px solid var(--panel-border);
+  }
+  .eyebrow { color: var(--muted); font-size: 13px; letter-spacing: 0.02em; margin-bottom: 4px; }
+  h1 { font-size: 22px; font-weight: 600; margin: 0 0 20px; }
+  nav { display: flex; gap: 4px; }
+  nav button {
+    background: none; border: none; color: var(--muted);
+    padding: 12px 18px; font-size: 14px; cursor: pointer;
+    border-bottom: 2px solid transparent; font-family: inherit;
+  }
+  nav button.active { color: var(--text); border-bottom-color: var(--steel); }
+  main { padding: 32px 40px 60px; max-width: 1240px; margin: 0 auto; }
+  .page { display: none; animation: fade 0.25s ease; }
+  .page.active { display: block; }
+  @keyframes fade { from { opacity: 0; transform: translateY(4px);} to { opacity: 1; transform: translateY(0);} }
+
+  .kpi-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 1px; background: var(--panel-border); margin-bottom: 32px; }
+  .kpi { background: var(--panel); padding: 20px 22px; border-left: 3px solid var(--steel); }
+  .kpi.warn { border-left-color: var(--rust); }
+  .kpi.risk { border-left-color: var(--risk); }
+  .kpi.good { border-left-color: var(--good); }
+  .kpi .val { font-size: 26px; font-weight: 600; }
+  .kpi .label { color: var(--muted); font-size: 13px; margin-top: 4px; }
+
+  .section-title { font-size: 15px; font-weight: 600; margin: 36px 0 14px; color: var(--text); }
+  .panel { background: var(--panel); border: 1px solid var(--panel-border); padding: 20px; }
+
+  .barlist { display: flex; flex-direction: column; gap: 10px; }
+  .barrow { display: grid; grid-template-columns: 150px 1fr 90px; align-items: center; gap: 12px; font-size: 13px; }
+  .barrow .name { color: var(--text); }
+  .bartrack { background: var(--grid); height: 16px; position: relative; }
+  .barfill { background: var(--steel); height: 100%; }
+  .barfill.low { background: var(--rust); }
+  .barrow .num { text-align: right; color: var(--muted); }
+
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th { text-align: left; color: var(--muted); font-weight: 500; padding: 8px 10px; border-bottom: 1px solid var(--panel-border); }
+  td { padding: 9px 10px; border-bottom: 1px solid var(--grid); }
+  tr:last-child td { border-bottom: none; }
+  .tag { padding: 2px 8px; font-size: 11px; display: inline-block; }
+  .tag.risk { background: rgba(193,89,75,0.18); color: var(--risk); }
+  .tag.good { background: rgba(111,167,135,0.18); color: var(--good); }
+
+  .grid2 { display: grid; grid-template-columns: 1.3fr 1fr; gap: 24px; align-items: start; }
+  .note { color: var(--muted); font-size: 12px; margin-top: 10px; line-height: 1.5; }
+  svg text { font-family: inherit; fill: var(--muted); font-size: 10px; }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="eyebrow">Business Agent</div>
+  <h1>Owner Dashboard (Preview)</h1>
+  <nav id="tabs">
+    <button class="active" data-page="overview">Executive Overview</button>
+    <button data-page="profit">Profit Intelligence</button>
+    <button data-page="customer">Customer Intelligence</button>
+    <button data-page="demand">Demand &amp; Inventory</button>
+  </nav>
+</header>
+
+<main>
+
+  <!-- PAGE 1: OVERVIEW -->
+  <section class="page active" id="overview">
+    <div class="kpi-row">
+      <div class="kpi"><div class="val">AED 57.2M</div><div class="label">Total revenue (24 months)</div></div>
+      <div class="kpi good"><div class="val">AED 6.81M</div><div class="label">Total gross profit</div></div>
+      <div class="kpi warn"><div class="val">11.9%</div><div class="label">Overall margin</div></div>
+      <div class="kpi"><div class="val">165</div><div class="label">Active customers</div></div>
+    </div>
+
+    <div class="section-title">Needs attention</div>
+    <div class="kpi-row">
+      <div class="kpi risk"><div class="val">1</div><div class="label">Product with confirmed margin erosion</div></div>
+      <div class="kpi risk"><div class="val">34</div><div class="label">Customers at high churn risk</div></div>
+      <div class="kpi warn"><div class="val">AED 3.92M</div><div class="label">Dead stock value (8 SKUs)</div></div>
+      <div class="kpi"><div class="val">4</div><div class="label">Priority customer follow-ups</div></div>
+    </div>
+
+    <div class="section-title">Gross profit by category</div>
+    <div class="panel">
+      <div class="barlist">
+        <div class="barrow"><span class="name">Steel Rebar</span><div class="bartrack"><div class="barfill low" style="width:100%"></div></div><span class="num">AED 5.22M</span></div>
+        <div class="barrow"><span class="name">Wire Mesh</span><div class="bartrack"><div class="barfill" style="width:6.1%"></div></div><span class="num">AED 319K</span></div>
+        <div class="barrow"><span class="name">Steel Pipes</span><div class="bartrack"><div class="barfill" style="width:5.6%"></div></div><span class="num">AED 290K</span></div>
+        <div class="barrow"><span class="name">Paint</span><div class="bartrack"><div class="barfill" style="width:3.5%"></div></div><span class="num">AED 182K</span></div>
+        <div class="barrow"><span class="name">Plywood</span><div class="bartrack"><div class="barfill" style="width:2.7%"></div></div><span class="num">AED 142K</span></div>
+      </div>
+      <div class="note">Steel Rebar alone drives 77% of total gross profit — but at the lowest margin of any category (10.9%). See Profit Intelligence for detail.</div>
+    </div>
+  </section>
+
+  <!-- PAGE 2: PROFIT -->
+  <section class="page" id="profit">
+    <div class="section-title">Margin % by category</div>
+    <div class="panel">
+      <div class="barlist">
+        <div class="barrow"><span class="name">Tiles</span><div class="bartrack"><div class="barfill" style="width:100%"></div></div><span class="num">21.6%</span></div>
+        <div class="barrow"><span class="name">Wire Mesh / Paint</span><div class="bartrack"><div class="barfill" style="width:89%"></div></div><span class="num">19.3%</span></div>
+        <div class="barrow"><span class="name">Steel Pipes</span><div class="bartrack"><div class="barfill" style="width:76%"></div></div><span class="num">16.5%</span></div>
+        <div class="barrow"><span class="name">Cement</span><div class="bartrack"><div class="barfill" style="width:74%"></div></div><span class="num">16.0%</span></div>
+        <div class="barrow"><span class="name">Steel Rebar</span><div class="bartrack"><div class="barfill low" style="width:50%"></div></div><span class="num">10.9%</span></div>
+      </div>
+    </div>
+
+    <div class="grid2">
+      <div>
+        <div class="section-title">Margin leakage — confirmed, not just low</div>
+        <div class="panel">
+          <table>
+            <tr><th>SKU</th><th>Product</th><th>Margin now</th><th>6mo ago</th><th>Driver</th></tr>
+            <tr><td>SKU-0007</td><td>20mm Steel Rebar</td><td>11.31%</td><td>8.46%*</td><td>Rising supplier cost</td></tr>
+          </table>
+          <div class="note">*Single-month readings are noisy — the statistically significant finding is a -0.51pp/month trend over the full history, not this one comparison.</div>
+        </div>
+      </div>
+      <div>
+        <div class="section-title">Biggest margin opportunity</div>
+        <div class="panel">
+          <table>
+            <tr><th>SKU</th><th>Revenue</th><th>Margin</th></tr>
+            <tr><td>SKU-0005</td><td>AED 11.3M</td><td><span class="tag risk">3.1%</span></td></tr>
+            <tr><td>SKU-0008</td><td>AED 10.8M</td><td><span class="tag risk">6.4%</span></td></tr>
+            <tr><td>SKU-0007</td><td>AED 9.7M</td><td><span class="tag risk">13.9%</span></td></tr>
+          </table>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- PAGE 3: CUSTOMER -->
+  <section class="page" id="customer">
+    <div class="kpi-row">
+      <div class="kpi risk"><div class="val">34</div><div class="label">High churn risk customers</div></div>
+      <div class="kpi"><div class="val">AED 7.60M</div><div class="label">Total projected CLV</div></div>
+      <div class="kpi"><div class="val">23.4%</div><div class="label">Avg churn risk score</div></div>
+      <div class="kpi warn"><div class="val">4</div><div class="label">Priority follow-ups</div></div>
+    </div>
+
+    <div class="section-title">Customer segments (RFM)</div>
+    <div class="panel">
+      <div class="barlist">
+        <div class="barrow"><span class="name">Lost / Dormant</span><div class="bartrack"><div class="barfill low" style="width:100%"></div></div><span class="num">45</span></div>
+        <div class="barrow"><span class="name">Champions</span><div class="bartrack"><div class="barfill" style="width:71%"></div></div><span class="num">32</span></div>
+        <div class="barrow"><span class="name">Needs Attention</span><div class="bartrack"><div class="barfill" style="width:58%"></div></div><span class="num">26</span></div>
+        <div class="barrow"><span class="name">Loyal Customers</span><div class="bartrack"><div class="barfill" style="width:49%"></div></div><span class="num">22</span></div>
+        <div class="barrow"><span class="name">At-Risk High Value</span><div class="bartrack"><div class="barfill low" style="width:4%"></div></div><span class="num">2</span></div>
+      </div>
+    </div>
+
+    <div class="section-title">Priority follow-up list — high value, going quiet</div>
+    <div class="panel">
+      <table>
+        <tr><th>Customer</th><th>Sales rep</th><th>Historical revenue</th><th>Churn risk</th><th>Segment</th></tr>
+        <tr><td>Graham Ltd</td><td>Melissa Delacruz</td><td>AED 273,763</td><td><span class="tag risk">68%</span></td><td>At-Risk High Value</td></tr>
+        <tr><td>Vargas Ltd</td><td>Michael Lee</td><td>AED 115,117</td><td><span class="tag risk">71%</span></td><td>Regular</td></tr>
+        <tr><td>Donovan-Harris</td><td>Courtney Mcclure</td><td>AED 107,817</td><td><span class="tag risk">88%</span></td><td>Lost / Dormant</td></tr>
+        <tr><td>Sanchez-Marshall</td><td>Melissa Delacruz</td><td>AED 86,337</td><td><span class="tag risk">84%</span></td><td>Regular</td></tr>
+      </table>
+      <div class="note">Flagged where historical spend is above median AND churn risk is High — two independent signals agreeing on Graham Ltd in particular.</div>
+    </div>
+  </section>
+
+  <!-- PAGE 4: DEMAND -->
+  <section class="page" id="demand">
+    <div class="kpi-row">
+      <div class="kpi"><div class="val">AED 8.11M</div><div class="label">Current inventory value</div></div>
+      <div class="kpi warn"><div class="val">AED 3.92M</div><div class="label">Dead stock value</div></div>
+      <div class="kpi warn"><div class="val">8</div><div class="label">Dead stock SKUs</div></div>
+    </div>
+
+    <div class="section-title">Top 90-day demand forecast</div>
+    <div class="panel">
+      <div class="barlist">
+        <div class="barrow"><span class="name">Fly Ash Brick</span><div class="bartrack"><div class="barfill" style="width:100%"></div></div><span class="num">831 units</span></div>
+        <div class="barrow"><span class="name">Fly Ash Brick (alt)</span><div class="bartrack"><div class="barfill" style="width:93%"></div></div><span class="num">769 units</span></div>
+        <div class="barrow"><span class="name">Aerated Block</span><div class="bartrack"><div class="barfill" style="width:91%"></div></div><span class="num">760 units</span></div>
+        <div class="barrow"><span class="name">OPC 43 Cement</span><div class="bartrack"><div class="barfill" style="width:90%"></div></div><span class="num">751 units</span></div>
+        <div class="barrow"><span class="name">Drainage PVC Pipes</span><div class="bartrack"><div class="barfill" style="width:89%"></div></div><span class="num">740 units</span></div>
+      </div>
+      <div class="note">From the LightGBM demand model — restock priority for the next 90 days.</div>
+    </div>
+  </section>
+
+</main>
+
+<script>
+  document.getElementById('tabs').addEventListener('click', (e) => {
+    if (e.target.tagName !== 'BUTTON') return;
+    document.querySelectorAll('nav button').forEach(b => b.classList.remove('active'));
+    document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
+    e.target.classList.add('active');
+    document.getElementById(e.target.dataset.page).classList.add('active');
+  });
+</script>
+
+</body>
+</html>

@@ -1,0 +1,151 @@
+import joblib
+import pandas as pd
+import plotly.graph_objects as go
+import streamlit as st
+
+import common as c
+
+fc, feats = c.table("demand_forecast_output"), c.table("demand_features")
+cfg = c.SETTINGS["demand_forecast"]
+ev = c.read_json(c.REPORTS / "demand_forecast_evaluation.json") or {}
+res, chosen = ev.get("results", {}), ev.get("selected_model")
+MODEL_NAMES = {"seasonal_naive": "Repeat last week", "moving_average": "Average of last 4 weeks",
+               "lightgbm": "LightGBM", "xgboost": "XGBoost"}
+
+c.page_header(
+    "forecast", "Demand Forecast",
+    "How many units each top-selling product is expected to sell in the <b>next 7, 30 and 90 days</b>, "
+    "learned from its past weekly sales, prices and discounts.",
+    icon="trending", eyebrow=f"Model · {MODEL_NAMES.get(chosen, 'forecast')}",
+    chips=[f"{len(fc)} products" if fc is not None else None, f"{cfg['horizon_weeks']}-week horizon",
+           f"Typical error {res[chosen]['avg_mae']:.1f} units / week" if chosen in res else None])
+if fc is None or feats is None:
+    c.not_available("demand_forecast", "The demand forecast")
+    st.stop()
+c.limited_note("demand_forecast")
+
+# --- headline -----------------------------------------------------------
+k = st.columns(5)
+k[0].metric("Products forecast", c.fmt_int(len(fc)), icon=":material/inventory_2:", help=f"The top {cfg['top_n_products']} products by sales")
+k[1].metric("Units, next 7 days", c.fmt_int(fc.forecast_7d.sum()), icon=":material/today:")
+k[2].metric("Units, next 30 days", c.fmt_int(fc.forecast_30d.sum()), icon=":material/date_range:")
+k[3].metric("Units, next 90 days", c.fmt_int(fc.forecast_90d.sum()), icon=":material/calendar_month:")
+if chosen in res and "seasonal_naive" in res:
+    err, base = res[chosen]["avg_mae"], res["seasonal_naive"]["avg_mae"]
+    k[4].metric("Weekly error (units)", f"{err:.1f}", icon=":material/query_stats:",
+                delta=f"{(err - base) / base * 100:.0f}% vs rule", delta_color="inverse",
+                help=f"Average units off per product per week. {MODEL_NAMES.get(chosen, chosen)}, tested on "
+                     f"the last {cfg['backtest_folds']} × "
+                     f"{cfg['fold_size_weeks']} weeks it never saw. Simple rule = repeat last week's sales.")
+
+# --- one product ----------------------------------------------------------
+c.section("Explore a product", "Pick any forecast product to see its sales history next to its forecast", icon="search")
+fc = fc.sort_values("forecast_90d", ascending=False).reset_index(drop=True)
+label = {r.product_id: f"{r.product_name if pd.notna(r.product_name) else 'Product'} · {r.category} · SKU {r.sku}"
+         for r in fc.itertuples()}
+choice = st.selectbox("Product (sorted by 90-day forecast; type to search)", list(label.values()))
+pid = {v: k_ for k_, v in label.items()}[choice]
+row = fc[fc.product_id == pid].iloc[0]
+hist = feats[feats.product_id == pid].sort_values("week_start")
+
+# weekly view of the forecast: week 1 = 7-day figure; weeks 2-4 and 5-12 spread evenly
+last = pd.Timestamp(hist.week_start.max())
+weeks = [last + pd.Timedelta(weeks=i) for i in range(1, 13)]
+per_week = [row.forecast_7d] + [(row.forecast_30d - row.forecast_7d) / 3] * 3 + \
+           [(row.forecast_90d - row.forecast_30d) / 8] * 8
+
+m = st.columns(4)
+m[0].metric("Next 7 days", c.fmt_int(row.forecast_7d), icon=":material/today:")
+m[1].metric("Next 30 days", c.fmt_int(row.forecast_30d), icon=":material/date_range:")
+m[2].metric("Next 90 days", c.fmt_int(row.forecast_90d), icon=":material/calendar_month:")
+m[3].metric("Average week, last 12 weeks", c.fmt_int(hist.quantity.tail(12).mean()), icon=":material/history:")
+
+fig = go.Figure()
+fig.add_scatter(x=hist.week_start, y=hist.quantity, name="Units sold", mode="lines+markers",
+                line=dict(color=c.BLUE, width=2), marker=dict(size=7),
+                hovertemplate="Week of %{x|%d %b %Y}<br>%{y:,.0f} units<extra></extra>")
+fig.add_scatter(x=[last] + weeks, y=[hist.quantity.iloc[-1]] + per_week, name="Forecast", mode="lines+markers",
+                line=dict(color=c.ORANGE, width=2, dash="dash"), marker=dict(size=7),
+                hovertemplate="Week of %{x|%d %b %Y}<br>%{y:,.0f} units (forecast)<extra></extra>")
+fig.add_vline(x=last, line_width=1, line_color=c.AXIS)
+c.show(c.style(fig, height=360, title="Units per week: history and forecast", legend=True, y_title="Units"))
+st.caption("The forecast gives 7-, 30- and 90-day totals; here they are spread evenly across the weeks they cover. "
+           "A week is never forecast above the product's best week on record.")
+
+fig = go.Figure(go.Bar(x=hist.week_start, y=hist.avg_discount_pct, marker_color=c.BLUE,
+                       hovertemplate="Week of %{x|%d %b %Y}<br>%{y:.1f}% average discount<extra></extra>"))
+c.show(c.style(fig, height=220, title="Average discount on this product, per week", y_title="% off"))
+st.caption("Discount depth is the forecast's strongest signal: deeper discounts usually mean more units.")
+
+# --- all products -----------------------------------------------------------
+c.section("All forecast products", "Totals by category, and the full list to download", icon="table")
+left, right = st.columns([2, 3])
+cat = fc.groupby("category", as_index=False).forecast_30d.sum().sort_values("forecast_30d")
+fig = go.Figure(go.Bar(x=cat.forecast_30d, y=cat.category, orientation="h", marker_color=c.BLUE,
+                       text=[c.fmt_int(v) for v in cat.forecast_30d], textposition="outside", cliponaxis=False,
+                       hovertemplate="%{y}<br>%{x:,.0f} units in the next 30 days<extra></extra>"))
+c.label_room(fig, cat.forecast_30d)
+with left:
+    c.show(c.style(fig, height=max(240, 34 * len(cat) + 60), title="Next 30 days, by category"))
+with right:
+    show = fc[["product_name", "category", "sku", "forecast_7d", "forecast_30d", "forecast_90d"]].rename(columns={
+        "product_name": "Product", "category": "Category", "sku": "SKU",
+        "forecast_7d": "Next 7 days", "forecast_30d": "Next 30 days", "forecast_90d": "Next 90 days"})
+    st.dataframe(show, hide_index=True, height=380,
+                 column_config={"Product": st.column_config.TextColumn(width="medium"),
+                                "Category": st.column_config.TextColumn(width="small"),
+                                "SKU": st.column_config.TextColumn(width="small"),
+                                **{k_: st.column_config.NumberColumn(k_.replace("Next ", ""), format="%.0f",
+                                                                     width="small")
+                                   for k_ in ("Next 7 days", "Next 30 days", "Next 90 days")}})
+    st.download_button("Download the forecast (CSV)", show.to_csv(index=False), "demand_forecast.csv",
+                       mime="text/csv", icon=":material/download:")
+
+# --- how good / what drives it -------------------------------------------------
+with st.expander("How accurate is it, and what drives it?"):
+    a, b = st.columns(2)
+    if res:
+        acc = pd.DataFrame([{"model": MODEL_NAMES.get(k_, k_), "mae": v["avg_mae"], "chosen": k_ == chosen}
+                            for k_, v in res.items()]).sort_values("mae", ascending=False)
+        fig = go.Figure(go.Bar(x=acc.model, y=acc.mae, marker_color=[c.BLUE if x else c.AXIS for x in acc.chosen],
+                               text=[f"{v:.1f}" for v in acc.mae], textposition="outside", cliponaxis=False,
+                               hovertemplate="%{x}<br>%{y:.2f} units off per product-week<extra></extra>"))
+        c.label_room(fig, acc.mae, axis="y", pad=0.15)
+        with a:
+            c.show(c.style(fig, height=300, title="Average error (lower is better)", y_title="Units"))
+            st.caption(f"Blue = the model in use ({MODEL_NAMES.get(chosen, chosen)}). Tested walk-forward: hide a "
+                       f"block of weeks, forecast it, compare.")
+
+    @st.cache_data(show_spinner=False)
+    def importance():
+        bundle = joblib.load(c.ROOT / "models" / "demand_forecast_model.pkl")
+        model = bundle.get("model")
+        if model is None or not hasattr(model, "feature_importances_"):
+            return None
+        imp = pd.Series(model.feature_importances_, index=bundle["feature_cols"], dtype=float)
+        return (imp / imp.sum() * 100).sort_values(ascending=False).head(10)
+
+    def friendly(f):
+        names = {"avg_discount_pct": "Discount %", "avg_unit_price": "Shelf price", "list_price": "Normal price",
+                 "estimated_max_unit_cost": "Estimated cost", "week_index": "Week number", "month": "Month",
+                 "quarter": "Quarter", "year": "Year"}
+        if f in names:
+            return names[f]
+        if f.startswith("lag_"):
+            return f"Units sold {f[4:]} week{'s' if f[4:] != '1' else ''} ago"
+        if f.startswith("roll_mean_"):
+            return f"Average of last {f[10:]} weeks"
+        if f.startswith("roll_std_"):
+            return f"Ups and downs over {f[9:]} weeks"
+        return f.replace("cat_", "Category: ")
+
+    imp = importance()
+    if imp is not None:
+        imp = imp.iloc[::-1]
+        fig = go.Figure(go.Bar(x=imp.values, y=[friendly(f) for f in imp.index], orientation="h",
+                               marker_color=c.BLUE, text=[f"{v:.1f}%" for v in imp.values], textposition="outside",
+                               cliponaxis=False, hovertemplate="%{y}<br>%{x:.1f}% of the model's decisions<extra></extra>"))
+        c.label_room(fig, imp.values)
+        with b:
+            c.show(c.style(fig, height=320, title="What the model relies on most"))
+            st.caption("Share of the model's decisions that use each input.")

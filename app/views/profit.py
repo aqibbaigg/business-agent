@@ -1,0 +1,169 @@
+import math
+
+import pandas as pd
+import plotly.graph_objects as go
+import streamlit as st
+
+import common as c
+
+pc = c.table("profit_by_category")
+cur = c.currency()
+ld = c.loaded_dataset() or {}
+_ml = c.table("margin_leakage_report")
+c.page_header(
+    "profit", "Profit & Pricing",
+    "Where profit comes from, how customers react to <b>price</b>, whether <b>discounts</b> pay off, and "
+    "which products are <b>losing margin</b>.",
+    icon="dollar", eyebrow="Margins · prices · discounts",
+    chips=[f"{c.fmt_money(pc.revenue.sum(), cur)} net sales" if pc is not None else None,
+           "Real product cost" if ld.get("real_cost") else "Profit = minimum estimate",
+           f"{len(_ml)} products losing margin" if _ml is not None else None])
+if pc is None:
+    c.not_available("profit_intelligence", "Profit analysis")
+    st.stop()
+c.limited_note("profit_intelligence", skip=("no real cost",))   # the cost note below covers that
+st.info("Profit figures are an **estimated minimum**: this dataset has no real cost, so each product's cost is "
+        "set at the low end of the prices it sold for. Real profit is at least this much."
+        if not ld.get("real_cost") else
+        "This dataset has real cost; the charts below still use the conservative minimum-profit estimate so "
+        "results compare across datasets.", icon=":material/info:")
+
+# --- headline ---------------------------------------------------------------
+gross = pc.revenue.sum() + pc.discount_amount.sum()
+k = st.columns(5)
+k[0].metric("Net sales", c.fmt_money(pc.revenue.sum(), cur), icon=":material/payments:")
+k[1].metric("Discounts given", c.fmt_money(pc.discount_amount.sum(), cur), icon=":material/sell:",
+            help=f"{pc.discount_amount.sum() / gross * 100:.1f}% of shelf value" if gross else None)
+k[2].metric("Minimum gross profit", c.fmt_money(pc.est_min_gross_profit.sum(), cur),
+            icon=":material/account_balance_wallet:")
+cov = pc.covered_revenue.sum()
+k[3].metric("Minimum margin", f"{pc.est_min_gross_profit.sum() / cov * 100:.1f}%" if cov else "—", icon=":material/percent:",
+            help="On the revenue that has a cost estimate")
+k[4].metric("Revenue with a cost estimate", f"{cov / pc.revenue.sum() * 100:.1f}%", icon=":material/fact_check:")
+
+# --- by category ---------------------------------------------------------------
+c.section("By category", "Sales and minimum margin, side by side", icon="bar")
+top = pc.sort_values("revenue", ascending=False).head(10).iloc[::-1]
+a, b = st.columns(2)
+fig = go.Figure(go.Bar(x=top.revenue, y=top.category, orientation="h", marker_color=c.BLUE,
+                       text=[c.fmt_money(v, cur) for v in top.revenue], textposition="outside", cliponaxis=False,
+                       hovertemplate="%{y}<br>" + cur + "%{x:,.0f} net sales<extra></extra>"))
+c.label_room(fig, top.revenue, pad=0.25)
+with a:
+    c.show(c.style(fig, height=380, title="Net sales (top 10 categories)"))
+fig = go.Figure(go.Bar(x=top.est_min_margin_pct, y=top.category, orientation="h", marker_color=c.BLUE,
+                       text=[f"{v:.0f}%" if pd.notna(v) else "n/a" for v in top.est_min_margin_pct],
+                       textposition="outside", cliponaxis=False,
+                       hovertemplate="%{y}<br>%{x:.1f}% minimum margin<extra></extra>"))
+c.label_room(fig, top.est_min_margin_pct)
+with b:
+    c.show(c.style(fig, height=380, title="Minimum margin, same categories"))
+st.caption("Read across: a category with big sales but a thin margin brings revenue, a high-margin one brings profit.")
+
+# --- discount simulator ------------------------------------------------------------
+c.section("Discount what-if", "Try a smaller discount and see what happens to price, units and revenue", icon="sliders")
+dr = c.table("discount_optimization_recommendations")
+if dr is None:
+    c.not_available("discount_optimization", "Discount advice")
+else:
+    dopt = c.load_module("ml/profit_optimization/discount_optimization.py", "discount_optimization")
+    dr = dr.sort_values("revenue", ascending=False)
+    a, b = st.columns([1, 2])
+    cat = a.selectbox("Category", dr.category)
+    row = dr[dr.category == cat].iloc[0]
+    max_cut = min(10.0, math.floor(row.avg_discount_pct * 2) / 2)
+    if max_cut < 0.5:
+        b.info(f"**{cat}** has almost no discount today ({row.avg_discount_pct:.1f}% on average): nothing to cut.")
+    else:
+        cut = a.slider("Reduce the average discount by (percentage points)", 0.5, max_cut,
+                       value=min(dopt.TEST_CUT_PP, max_cut), step=0.5)
+        price_pct, vol_pct = dopt.estimate_margin_upside(row, row.avg_discount_pct, cut)
+        net_pct = ((1 + price_pct / 100) * (1 + vol_pct / 100) - 1) * 100
+        usable = pd.notna(row.elasticity) and row.significant_at_5pct == True and row.elasticity <= 0  # noqa: E712
+        with b.container(key="card_whatif"):
+            st.markdown(f"**{cat}**: discount from **{row.avg_discount_pct:.1f}%** to "
+                        f"**{row.avg_discount_pct - cut:.1f}%**")
+            m = st.columns(4)
+            m[0].metric("Price paid", f"{price_pct:+.1f}%")
+            m[1].metric("Units sold", f"{vol_pct:+.1f}%")
+            m[2].metric("Net revenue", f"{net_pct:+.1f}%")
+            m[3].metric("≈ per year", c.fmt_money(row.revenue * net_pct / 100, cur),
+                        help="Net revenue change × this category's sales over the data period")
+            if usable:
+                kind = "very price-sensitive" if row.elasticity <= -1 else "not very price-sensitive"
+                st.markdown(f"Customers here are **{kind}** (elasticity {row.elasticity:.2f}: a 1% price rise "
+                            f"changes units sold by about {row.elasticity:.1f}%).")
+            else:
+                st.markdown("There is **no reliable evidence** of how customers here react to price, so units are "
+                            "assumed to stay the same. Test the change in a few stores before rolling it out.")
+            st.caption(f"Model advice: **{row.recommendation}**. A planning estimate that assumes cost stays the "
+                       "same, not a guarantee.")
+
+# --- price sensitivity -------------------------------------------------------------
+el = c.table("price_elasticity_by_category")
+c.section("Price sensitivity", "How much demand moves when price moves", icon="price")
+if el is None:
+    c.not_available("price_elasticity", "Price sensitivity")
+else:
+    sig = el[el.significant_at_5pct.astype(bool) & el.elasticity.notna()].sort_values("elasticity", ascending=False)
+    if len(sig):
+        group = ["Very sensitive (below −1)" if e <= -1 else "Less sensitive (−1 to 0)" if e <= 0
+                 else "Unusual (positive)" for e in sig.elasticity]
+        fig = go.Figure()
+        for g, color in (("Very sensitive (below −1)", c.ORANGE), ("Less sensitive (−1 to 0)", c.BLUE),
+                         ("Unusual (positive)", c.AXIS)):
+            part = sig[[x == g for x in group]]
+            if len(part):
+                fig.add_bar(x=part.elasticity, y=part.category, orientation="h", name=g, marker_color=color,
+                            text=[f"{v:.2f}" for v in part.elasticity], textposition="outside", cliponaxis=False,
+                            hovertemplate="%{y}<br>elasticity %{x:.2f}<extra></extra>")
+        fig.update_yaxes(categoryorder="array", categoryarray=list(sig.category))
+        c.label_room(fig, sig.elasticity, pad=0.12)
+        c.show(c.style(fig, height=max(260, 34 * len(sig) + 80), legend=True,
+                       title="How much demand moves when price moves (statistically reliable categories)"))
+        st.caption("−2.0 means: raise the price 1% and units drop about 2%. Discounts drive real volume in the "
+                   "very sensitive categories; elsewhere they mostly give margin away.")
+    rest = el[~el.category.isin(sig.category)] if len(sig) else el
+    if len(rest):
+        st.caption("No reliable estimate (too little price variation or data): " + ", ".join(rest.category))
+
+# --- margin leakage -----------------------------------------------------------------
+c.section("Margin leakage", "Products whose margin is really falling, and why", icon="trending_down")
+ml = c.table("margin_leakage_report")
+if ml is None:
+    c.not_available("margin_leakage", "Margin leakage")
+elif not len(ml):
+    st.success("No product shows a margin decline strong enough to rule out normal ups and downs.",
+               icon=":material/check_circle:")
+else:
+    st.caption(f"**{len(ml)} products** have a statistically significant margin decline (normal month-to-month "
+               "noise is ruled out). Each decline is split into price, discount and cost effects.")
+    a, b = st.columns([1, 2])
+    drv = ml.likely_driver.str.replace(r" \(.*\)", "", regex=True).value_counts().iloc[::-1]
+    fig = go.Figure(go.Bar(x=drv.values, y=drv.index, orientation="h", marker_color=c.BLUE,
+                           text=drv.values, textposition="outside", cliponaxis=False,
+                           hovertemplate="%{y}<br>%{x} products<extra></extra>"))
+    c.label_room(fig, drv.values)
+    with a:
+        c.show(c.style(fig, height=260, title="Main cause of the decline"))
+    with b:
+        t = ml.sort_values("margin_change_pts")[["product_name", "est_min_margin_pct_earlier",
+                                                 "est_min_margin_pct_recent", "margin_change_pts", "likely_driver"]]
+        t["likely_driver"] = t.likely_driver.str.replace(r" \(.*\)", "", regex=True)
+        t = t.rename(columns={"product_name": "Product", "category": "Category",
+                              "est_min_margin_pct_earlier": "Before", "est_min_margin_pct_recent": "Now",
+                              "margin_change_pts": "Change", "likely_driver": "Main cause"})
+        pct = lambda label: st.column_config.NumberColumn(label, format="%.1f", width="small")  # noqa: E731
+        st.dataframe(t, hide_index=True, height=260, column_config={
+            "Before": pct("Before (%)"), "Now": pct("Now (%)"), "Change": pct("Change (pts)")})
+        st.download_button("Download the list (CSV)", t.to_csv(index=False), "margin_leakage.csv",
+                           mime="text/csv", icon=":material/download:")
+
+# --- monthly ---------------------------------------------------------------------------
+wf = c.table("monthly_margin_waterfall")
+if wf is not None and len(wf):
+    c.section("Month by month", "Minimum gross profit per month", icon="calendar")
+    fig = go.Figure(go.Scatter(x=wf.year_month.astype(str), y=wf.est_min_gross_profit, mode="lines+markers",
+                               line=dict(color=c.BLUE, width=2), marker=dict(size=8),
+                               hovertemplate="%{x}<br>" + cur + "%{y:,.0f} minimum gross profit<extra></extra>"))
+    c.show(c.style(fig, height=300, title="Minimum gross profit per month (products with a cost estimate)"))

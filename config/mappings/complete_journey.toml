@@ -1,0 +1,62 @@
+# dunnhumby / 84.51 "The Complete Journey" — the dataset the warehouse is built from today.
+# Cleaning rules mirror scripts/build_from_complete_journey.py, so the readiness report
+# should show the same removals as that build (11,275 / 32 / 17,401 lines; 1,440,599 kept).
+
+[source]
+name = "The Complete Journey (dunnhumby)"
+file = "data/real_sources/complete_journey/transactions.rds"
+
+# Product attributes live in a second file. IDs are stored as R strings, some in
+# scientific notation ("9e+05"), so the key is parsed as a number on both sides.
+[[source.joins]]
+file      = "data/real_sources/complete_journey/products.rda"
+on        = "product_id"
+key_parse = "numeric_id"
+
+[fields]
+transaction_id   = { column = "basket_id",    parse = "numeric_id" }
+transaction_date = "transaction_timestamp"
+customer_id      = { column = "household_id", parse = "numeric_id" }
+product_id       = { column = "product_id",   parse = "numeric_id" }
+store_id         = { column = "store_id",     parse = "numeric_id" }
+quantity         = "quantity"
+net_sales        = "sales_value"                                  # already net of retailer discounts
+discount_amount  = { expr = "retail_disc + coupon_match_disc" }   # loyalty card + retailer coupon match
+gross_amount     = { expr = "sales_value + retail_disc + coupon_match_disc" }
+loyalty_discount      = "retail_disc"
+coupon_match_discount = "coupon_match_disc"
+manufacturer_coupon   = "coupon_disc"
+category         = "department"
+sub_category     = "product_category"
+brand            = "brand"
+product_name     = "product_type"      # closest real descriptor; no item name in the source
+unit_of_measure  = "package_size"
+supplier_id      = { column = "manufacturer_id", parse = "numeric_id" }
+# unit_cost: not in this dataset (a minimum-cost estimate is used)
+
+# Household demographics: one row per customer in a separate file.
+[customer_attributes]
+file      = "data/real_sources/complete_journey/demographics.rda"
+key       = "household_id"
+key_parse = "numeric_id"
+columns   = { age = "age", income = "income", home_ownership = "home_ownership", marital_status = "marital_status", household_size = "household_size", household_comp = "household_comp", kids_count = "kids_count" }
+
+# How codes are written in the warehouse (the codes the current warehouse uses).
+[warehouse]
+customer_code_prefix = "HH-"
+store_code_prefix    = "STORE-"
+supplier_code_prefix = "MFR-"
+
+# Applied in order; each removes rows where the expression is true.
+# Expressions may use canonical field names and any source column.
+[[cleaning]]
+name    = "zero / negative lines"
+drop_if = "quantity <= 0 or net_sales <= 0"
+
+[[cleaning]]
+name    = "unknown product (not in products file)"
+drop_if = "department.isna()"
+
+[[cleaning]]
+name    = "non-merchandise (fuel, coupons, store services)"
+drop_if = "department in ['FUEL', 'COUPON', 'POSTAL CENTER', 'CNTRL/STORE SUP', 'PROD-WHS SALES'] or product_category == 'COUPON/MISC ITEMS'"

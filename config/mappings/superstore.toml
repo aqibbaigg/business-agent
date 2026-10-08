@@ -1,0 +1,22 @@
+# Sample Superstore — US office/furniture/tech retailer, 2014 to 2017, order level.
+# Has real profit (so real cost can be derived) and a discount rate, but few repeat customers.
+
+[source]
+name     = "Sample Superstore"
+file     = "data/real_sources/superstore.csv"
+encoding = "latin-1"
+
+[fields]
+transaction_id   = "Order ID"
+transaction_date = { column = "Order Date", format = "%m/%d/%Y" }
+customer_id      = "Customer ID"
+product_id       = "Product ID"
+quantity         = "Quantity"
+net_sales        = "Sales"                                        # after discount
+gross_amount     = { expr = "Sales / (1 - Discount)" }            # Discount is a fraction (0.2 = 20%)
+discount_amount  = { expr = "Sales / (1 - Discount) - Sales" }
+unit_cost        = { expr = "(Sales - Profit) / Quantity" }       # real cost, from real profit
+category         = "Category"
+sub_category     = "Sub-Category"
+product_name     = "Product Name"
+# store_id: not in this dataset (orders are shipped, not bought in a store)

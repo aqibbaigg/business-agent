@@ -1,0 +1,36 @@
+[theme]
+base = "light"
+primaryColor = "#4f46e5"
+backgroundColor = "#f5f6fc"
+secondaryBackgroundColor = "#eceef8"
+textColor = "#121a35"
+linkColor = "#4338ca"
+font = "Inter:https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap, sans-serif"
+headingFont = "Plus Jakarta Sans:https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@600;700;800&display=swap, sans-serif"
+headingFontWeights = [800, 750, 700]
+baseRadius = "0.75rem"
+buttonRadius = "0.7rem"
+borderColor = "#e4e7f2"
+dataframeBorderColor = "#e4e7f2"
+dataframeHeaderBackgroundColor = "#eef0f8"
+showWidgetBorder = true
+showSidebarBorder = false
+chartCategoricalColors = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#4a3aa7", "#e34948"]
+
+[theme.sidebar]
+backgroundColor = "#0b1233"
+secondaryBackgroundColor = "#18215a"
+textColor = "#dfe6f4"
+primaryColor = "#a5b4fc"
+borderColor = "#232c63"
+linkColor = "#a5b4fc"
+
+[server]
+headless = true
+maxUploadSize = 1000          # MB: sales files can be large
+
+[client]
+toolbarMode = "viewer"        # hide developer-only buttons (Deploy, Rerun, Clear cache)
+
+[browser]
+gatherUsageStats = false

@@ -1,0 +1,62 @@
+# Business Agent — data contract
+#
+# The canonical fields every dataset is mapped onto before it can be loaded.
+# They mirror the warehouse (sql/schema.sql); a mapping file in config/mappings/
+# says which source column (or expression) supplies each one.
+#
+# Read by scripts/check_dataset_readiness.py. Module thresholds that depend on
+# model settings (history windows, lags, backtest size, minimum products) are
+# NOT repeated here: the checker reads them from the pipeline scripts so the
+# two can never drift apart.
+
+[fields]
+# required = the dataset cannot be loaded without it
+transaction_id   = { required = true,  type = "id",     description = "invoice / basket / order number" }
+transaction_date = { required = true,  type = "date",   description = "date (or timestamp) of the sale" }
+customer_id      = { required = true,  type = "id",     description = "who bought" }
+product_id       = { required = true,  type = "id",     description = "what was bought" }
+quantity         = { required = true,  type = "number", description = "units on the line, must be > 0" }
+net_sales        = { required = true,  type = "number", description = "amount the retailer received for the line, must be > 0" }
+
+# optional = modules that need it run LIMITED or are BLOCKED without it
+unit_price       = { required = false, type = "number", description = "shelf price per unit (derived as gross / quantity when missing)" }
+gross_amount     = { required = false, type = "number", description = "line value before retailer discount" }
+discount_amount  = { required = false, type = "number", description = "retailer discount on the line, >= 0" }
+category         = { required = false, type = "string", description = "product category / department" }
+sub_category     = { required = false, type = "string", description = "finer product grouping" }
+brand            = { required = false, type = "string", description = "brand or private label" }
+store_id         = { required = false, type = "id",     description = "store / location" }
+unit_cost        = { required = false, type = "number", description = "REAL cost per unit (else a minimum-cost estimate is used)" }
+product_name     = { required = false, type = "string", description = "product description" }
+unit_of_measure  = { required = false, type = "string", description = "pack size / unit" }
+supplier_id      = { required = false, type = "id",     description = "manufacturer / supplier of the product" }
+# Optional split of discount_amount, when a dataset records discount types separately.
+# If either of the first two is mapped, discount_amount = loyalty_discount + coupon_match_discount.
+loyalty_discount      = { required = false, type = "number", description = "loyalty-card discount (part of the retailer discount)" }
+coupon_match_discount = { required = false, type = "number", description = "retailer coupon match (part of the retailer discount)" }
+manufacturer_coupon   = { required = false, type = "number", description = "manufacturer coupon, reimbursed to the retailer (NOT a retailer discount)" }
+
+[load_rules]
+# Hard limits: past any of these the dataset is refused (CANNOT LOAD).
+max_unparseable_pct   = 1.0   # % of non-empty values in a required field that fail to parse
+max_required_null_pct = 1.0   # % of rows with an empty required field
+max_invalid_pct       = 5.0   # % of rows that break warehouse rules (quantity <= 0, net_sales <= 0)
+                              #   after the mapping's cleaning rules have run
+min_rows              = 1000
+
+[content_rules]
+# Warnings that make a module unsafe rather than refuse the load.
+placeholder_customer_share_pct = 5.0   # one customer_id on more than this share of rows looks like a
+                                       #   "guest / unknown" placeholder and would become one fake mega-customer
+max_multi_customer_tx_pct      = 0.1   # % of transactions that carry more than one customer_id or date
+amount_tolerance               = 0.01  # quantity x unit_price vs gross, when both come from the source
+
+[module_rules]
+# Data-sufficiency limits that are not model settings.
+forecast_min_train_weeks  = 8     # weeks left for training after lag warm-up and backtest folds
+forecast_regular_share    = 0.5   # a product "sells regularly" if it sells in at least this share of weeks
+forecast_min_products     = 20    # fewer regular sellers than this: nothing worth forecasting
+churn_min_repeat_customers = 200  # customers with 2+ transactions in the history window
+churn_rate_range_pct      = [2.0, 80.0]  # outside this the churn label is too rare or too common to learn
+segmentation_min_customers = 100
+price_variation_cv        = 0.01  # a product's weekly price "varies" if its coefficient of variation exceeds this

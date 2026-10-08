@@ -1,0 +1,138 @@
+Business Agent — DAX Measures Library
+=================================================
+Paste these into Power BI Desktop: Home > New Measure (with the relevant
+table selected), one at a time. Grouped by dashboard page.
+
+
+── EXECUTIVE OVERVIEW / OWNER DASHBOARD ────────────────────────────────
+
+Total Revenue =
+SUM(Fact_Sales[total_net_amount])
+
+-- Data: The Complete Journey. Real cost is not in the source, so profit is the
+-- labeled ESTIMATED MINIMUM, measured on the revenue that has a cost estimate.
+Est. Min Gross Profit =
+SUM(Fact_Sales[estimated_min_gross_profit])
+
+Revenue With Cost Estimate =
+SUM(Fact_Sales[estimate_covered_net_sales])
+
+Est. Min Margin % =
+DIVIDE([Est. Min Gross Profit], [Revenue With Cost Estimate], 0)
+
+Total Discount Given =
+SUM(Fact_Sales[total_discount])
+
+Discount Rate % =
+DIVIDE([Total Discount Given], SUM(Fact_Sales[total_gross_amount]), 0)
+
+Total Orders =
+COUNTROWS(Fact_Sales)
+
+Active Customers (Trailing 90 Days) =
+CALCULATE(
+    DISTINCTCOUNT(Fact_Sales[customer_id]),
+    DATESINPERIOD(Dim_Date[date_key], MAX(Dim_Date[date_key]), -90, DAY)
+)
+
+Revenue MoM % =
+VAR CurrentRevenue = [Total Revenue]
+VAR PriorRevenue =
+    CALCULATE([Total Revenue], DATEADD(Dim_Date[date_key], -1, MONTH))
+RETURN DIVIDE(CurrentRevenue - PriorRevenue, PriorRevenue, 0)
+
+-- The data covers one year (2017), so YoY has no prior year to compare against.
+Revenue YoY % =
+VAR CurrentRevenue = [Total Revenue]
+VAR PriorYearRevenue =
+    CALCULATE([Total Revenue], DATEADD(Dim_Date[date_key], -1, YEAR))
+RETURN DIVIDE(CurrentRevenue - PriorYearRevenue, PriorYearRevenue, 0)
+
+
+── PROFIT INTELLIGENCE PAGE ────────────────────────────────────────────
+
+Category Est. Min Margin % =
+DIVIDE(
+    SUM(ML_Profit_ByCategory[est_min_gross_profit]),
+    SUM(ML_Profit_ByCategory[covered_revenue]),
+    0
+)
+-- No "Low Margin Flag": a low MINIMUM margin usually means a product is rarely
+-- discounted (no price evidence), not that its real margin is low.
+
+Margin Leakage Count =
+COUNTROWS(ML_Profit_MarginLeakage)
+
+High-Discount Opportunity Revenue =
+SUM(ML_Profit_HighDiscountOpportunities[revenue])
+
+High-Discount Opportunity Discount Spend =
+SUM(ML_Profit_HighDiscountOpportunities[discount_amount])
+
+
+── CUSTOMER INTELLIGENCE PAGE ──────────────────────────────────────────
+
+High Risk Customer Count =
+CALCULATE(
+    COUNTROWS(ML_CustomerScorecard),
+    ML_CustomerScorecard[risk_tier] = "High"
+)
+
+Total Projected Min CLV =
+SUM(ML_CustomerScorecard[projected_min_clv])
+
+Avg Churn Risk Score =
+AVERAGE(ML_CustomerScorecard[churn_risk_score])
+
+Priority Follow-Up Count =
+CALCULATE(
+    COUNTROWS(ML_CustomerScorecard),
+    ML_CustomerScorecard[priority_flag] = TRUE
+)
+
+Champions Count =
+CALCULATE(
+    COUNTROWS(ML_CustomerScorecard),
+    ML_CustomerScorecard[rfm_segment] = "Champions"
+)
+
+
+── DEMAND & INVENTORY PAGE ─────────────────────────────────────────────
+-- The Complete Journey has no stock data: Fact_Inventory is empty, so the three
+-- inventory measures below return blank until real inventory data exists.
+
+Forecast Demand (30 Day) =
+SUM(ML_DemandForecast[forecast_30d])
+
+Forecast Demand (90 Day) =
+SUM(ML_DemandForecast[forecast_90d])
+
+Current Inventory Value =
+CALCULATE(
+    SUM(Fact_Inventory[inventory_value]),
+    Fact_Inventory[snapshot_date] = MAX(Fact_Inventory[snapshot_date])
+)
+
+Dead Stock Value =
+CALCULATE(
+    SUM(Fact_Inventory[inventory_value]),
+    Fact_Inventory[snapshot_date] = MAX(Fact_Inventory[snapshot_date]),
+    Fact_Inventory[days_since_last_sale] > 90
+)
+
+Dead Stock SKU Count =
+CALCULATE(
+    DISTINCTCOUNT(Fact_Inventory[product_id]),
+    Fact_Inventory[snapshot_date] = MAX(Fact_Inventory[snapshot_date]),
+    Fact_Inventory[days_since_last_sale] > 90
+)
+
+
+── NOTES ────────────────────────────────────────────────────────────────
+- These reference the table/column names produced by prepare_powerbi_data.py.
+  If you rename anything on import, update the measures to match.
+- Time-intelligence measures (MoM, YoY) require Dim_Date to be marked as
+  the Date Table in Power BI (Table tools > Mark as Date Table) and a
+  working relationship from Fact_Sales[transaction_date] to
+  Dim_Date[date_key].
+- Amounts are in US dollars (The Complete Journey is a US grocery retailer).

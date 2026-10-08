@@ -1,0 +1,17 @@
+# Deliberately broken test case: the gate must refuse it.
+# - customer_id points at a column that does not exist
+# - a fifth of the dates cannot be parsed
+# - far fewer rows than the minimum
+
+[source]
+name = "Broken example (test fixture)"
+file = "data/test_fixtures/broken_sales.csv"
+expected_verdict = "CANNOT LOAD"   # a refusal is the correct result
+
+[fields]
+transaction_id   = "order_no"
+transaction_date = { column = "order_date", format = "%Y-%m-%d" }
+customer_id      = "client"          # no such column
+product_id       = "item"
+quantity         = "qty"
+net_sales        = "amount"

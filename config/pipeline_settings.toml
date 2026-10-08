@@ -1,0 +1,57 @@
+# Business Agent — model and pipeline settings
+#
+# Every tunable number the pipeline uses, in one place. Scripts read these
+# through settings.py, so a value changed here changes it everywhere (the churn
+# windows, for example, used to be copied into three scripts).
+#
+# The readiness gate (scripts/check_dataset_readiness.py) checks a dataset
+# against these same values, so after changing a window or a minimum, re-run
+# the gate before loading data.
+
+[general]
+random_seed = 42                 # fixed so every run gives identical results
+
+[cost_estimate]                  # minimum-cost estimate used when a dataset has no real cost
+percentile = 0.05                # low percentile of a product's net unit price, not the minimum, so one bad line can't set it
+min_lines  = 10                  # fewer sales than this: too little evidence, estimate left empty
+
+[customer_scoring]
+history_window_days = 180        # behaviour features look back this far from the cutoff
+label_window_days   = 60         # churned = no purchase this long after the cutoff (60 is standard for grocery;
+                                 #   120 left only 4.4% churners on The Complete Journey, too few to learn from).
+                                 #   Also: customers first seen after (last date - this) are dropped at load.
+churn_cv_folds      = 5
+high_risk_share     = 0.10       # top 10% by risk = High (the call list)
+medium_risk_share   = 0.20       # next 20% = Medium
+call_list_shares    = [0.05, 0.10, 0.20, 0.30]
+segmentation_clusters    = 5     # K-Means clusters
+clv_max_lifetime_months  = 36    # cap on expected customer lifetime
+
+[demand_forecast]
+top_n_products  = 200            # forecast the products with the highest net sales
+lags            = [1, 2, 3, 4, 8, 12]   # weeks of past sales used as features
+roll_windows    = [4, 8, 12]     # rolling mean / std windows, in weeks
+horizon_weeks   = 12             # 90-day forecast; 7 and 30 days are read off the same series
+backtest_folds  = 4
+fold_size_weeks = 4              # each backtest fold tests 4 weeks, walking forward
+
+[profit]
+opportunity_top_n    = 500       # products by revenue considered for the discount-spend list
+min_days_for_month   = 28        # a month with fewer days of data (e.g. a 1-day final month) is left out
+discount_test_cut_pp = 2.0       # discount reduction (percentage points) used for scenario sizing
+recommendations_shown = 10       # leakage products printed on screen; the full list stays in the database
+
+[price_elasticity]
+min_products              = 10   # fewer products than this makes product-clustered errors unreliable
+min_obs                   = 50
+alpha                     = 0.05
+max_products_per_category = 100
+min_weeks_sold            = 20
+
+[margin_leakage]
+min_months           = 6
+slope_flag_threshold = -0.5      # margin points lost per month, before flagging
+alpha                = 0.05      # false discovery rate for both the flag and the driver tests
+material_pts         = 1.0       # a factor must explain at least this many lost margin points
+n_permutations       = 9999      # smallest possible p-value is 1/(N+1); must stay well below alpha / #products
+top_n_products       = 300       # highest-revenue products with a cost estimate

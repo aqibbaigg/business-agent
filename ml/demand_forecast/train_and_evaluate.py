@@ -1,0 +1,196 @@
+"""
+Business Agent — Demand Forecasting
+Model Training & Walk-Forward Backtesting
+
+Plan's stated strategy (Section 9): establish a simple baseline first, then
+compare XGBoost/LightGBM against it, and select based on back-tested
+performance rather than complexity.
+
+Evaluation (Section 21): MAE, RMSE, MAPE — reported per-fold via walk-forward
+validation (never a random split — that would leak future weeks into training).
+"""
+
+import pandas as pd
+import numpy as np
+import json
+import joblib
+from lightgbm import LGBMRegressor
+from xgboost import XGBRegressor
+from sklearn.metrics import mean_absolute_error, mean_squared_error
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from db import read_table  # noqa: E402
+from settings import SETTINGS  # noqa: E402
+
+MODEL_DIR = "../../models"
+REPORT_PATH = "../../reports/demand_forecast_evaluation.json"
+
+TARGET = "quantity"
+# Same-week outcomes (derived from the quantity being predicted) are never features
+DROP_COLS = ["product_id", "week_start", "quantity", "net_sales", "est_min_gross_profit"]
+N_BACKTEST_FOLDS = SETTINGS["demand_forecast"]["backtest_folds"]
+FOLD_SIZE_WEEKS = SETTINGS["demand_forecast"]["fold_size_weeks"]
+
+
+def load_features():
+    df = read_table("demand_features", parse_dates=["week_start"])
+    df = df.sort_values(["week_start", "product_id"]).reset_index(drop=True)
+    return df
+
+
+def get_feature_cols(df):
+    return [c for c in df.columns if c not in DROP_COLS]
+
+
+def mape(y_true, y_pred):
+    mask = y_true > 0  # MAPE undefined at zero actuals; report on non-zero-demand weeks
+    if mask.sum() == 0:
+        return np.nan
+    return np.mean(np.abs((y_true[mask] - y_pred[mask]) / y_true[mask])) * 100
+
+
+def seasonal_naive_forecast(train_df, test_df):
+    """Baseline: predict this week's demand = same product's demand 1 week ago (lag_1)."""
+    return test_df["lag_1"].fillna(0).values
+
+
+def moving_average_forecast(test_df):
+    """Baseline: predict = trailing 4-week rolling mean."""
+    return test_df["roll_mean_4"].fillna(0).values
+
+
+def walk_forward_backtest(df, feature_cols, model_builder, model_name):
+    weeks = sorted(df.week_start.unique())
+    fold_metrics = []
+
+    for fold in range(N_BACKTEST_FOLDS):
+        test_end_idx = len(weeks) - fold * FOLD_SIZE_WEEKS
+        test_start_idx = test_end_idx - FOLD_SIZE_WEEKS
+        if test_start_idx <= 12:  # need enough training history
+            break
+
+        train_weeks = weeks[:test_start_idx]
+        test_weeks = weeks[test_start_idx:test_end_idx]
+
+        train = df[df.week_start.isin(train_weeks)]
+        test = df[df.week_start.isin(test_weeks)]
+
+        X_train, y_train = train[feature_cols], train[TARGET]
+        X_test, y_test = test[feature_cols], test[TARGET]
+
+        if model_name == "seasonal_naive":
+            preds = seasonal_naive_forecast(train, test)
+        elif model_name == "moving_average":
+            preds = moving_average_forecast(test)
+        else:
+            model = model_builder()
+            model.fit(X_train, y_train)
+            preds = model.predict(X_test)
+            preds = np.clip(preds, 0, None)  # demand can't be negative
+
+        mae = mean_absolute_error(y_test, preds)
+        rmse = np.sqrt(mean_squared_error(y_test, preds))
+        mape_val = mape(y_test.values, preds)
+
+        fold_metrics.append({
+            "fold": fold,
+            "test_weeks": [str(w.date()) for w in test_weeks],
+            "mae": round(mae, 3),
+            "rmse": round(rmse, 3),
+            "mape_pct": round(mape_val, 2) if not np.isnan(mape_val) else None,
+        })
+
+    avg = {
+        "model": model_name,
+        "avg_mae": round(np.mean([f["mae"] for f in fold_metrics]), 3),
+        "avg_rmse": round(np.mean([f["rmse"] for f in fold_metrics]), 3),
+        "avg_mape_pct": round(
+            np.nanmean([f["mape_pct"] for f in fold_metrics if f["mape_pct"] is not None]), 2
+        ),
+        "folds": fold_metrics,
+    }
+    return avg
+
+
+def main():
+    df = load_features()
+    feature_cols = get_feature_cols(df)
+    print(f"Training on {len(feature_cols)} features, {df.product_id.nunique()} products, "
+          f"{df.week_start.nunique()} weeks\n")
+
+    results = {}
+
+    print("Backtesting: Seasonal Naive (baseline)...")
+    results["seasonal_naive"] = walk_forward_backtest(df, feature_cols, None, "seasonal_naive")
+
+    print("Backtesting: Moving Average (baseline)...")
+    results["moving_average"] = walk_forward_backtest(df, feature_cols, None, "moving_average")
+
+    print("Backtesting: LightGBM...")
+    results["lightgbm"] = walk_forward_backtest(
+        df, feature_cols,
+        lambda: LGBMRegressor(n_estimators=300, max_depth=6, learning_rate=0.05,
+                               min_child_samples=10, verbosity=-1, random_state=42),
+        "lightgbm",
+    )
+
+    print("Backtesting: XGBoost...")
+    results["xgboost"] = walk_forward_backtest(
+        df, feature_cols,
+        lambda: XGBRegressor(n_estimators=300, max_depth=6, learning_rate=0.05,
+                              random_state=42, verbosity=0),
+        "xgboost",
+    )
+
+    print("\n=== Model Comparison (avg across backtest folds) ===")
+    print(f"{'Model':<18}{'MAE':>10}{'RMSE':>10}{'MAPE %':>10}")
+    for name, r in results.items():
+        print(f"{name:<18}{r['avg_mae']:>10}{r['avg_rmse']:>10}{r['avg_mape_pct']:>10}")
+
+    best_model_name = min(results, key=lambda k: results[k]["avg_mae"])
+    print(f"\nBest model by MAE: {best_model_name}")
+
+    # Save evaluation report
+    import os
+    os.makedirs("../../reports", exist_ok=True)
+    with open(REPORT_PATH, "w") as f:
+        json.dump({"results": results, "selected_model": best_model_name}, f, indent=2)
+    print(f"Evaluation report saved to {REPORT_PATH}")
+
+    # Train the selected model on ALL data and save it for forecasting
+    if best_model_name in ("lightgbm", "xgboost"):
+        os.makedirs(MODEL_DIR, exist_ok=True)
+        X_all, y_all = df[feature_cols], df[TARGET]
+        if best_model_name == "lightgbm":
+            final_model = LGBMRegressor(n_estimators=300, max_depth=6, learning_rate=0.05,
+                                         min_child_samples=10, verbosity=-1, random_state=42)
+        else:
+            final_model = XGBRegressor(n_estimators=300, max_depth=6, learning_rate=0.05,
+                                        random_state=42, verbosity=0)
+        final_model.fit(X_all, y_all)
+        joblib.dump({"model": final_model, "feature_cols": feature_cols}, f"{MODEL_DIR}/demand_forecast_model.pkl")
+        print(f"Final {best_model_name} model retrained on full history and saved to "
+              f"{MODEL_DIR}/demand_forecast_model.pkl")
+    else:
+        # A baseline beat both ML models on this run. Still save a bundle
+        # (model=None + which baseline method) so generate_forecast.py has
+        # something current to load — otherwise it would silently fall back
+        # to whatever stale .pkl (possibly trained on a completely different
+        # dataset/feature set) happens to be sitting on disk from a previous
+        # run, which is a worse failure mode than an honest baseline.
+        os.makedirs(MODEL_DIR, exist_ok=True)
+        joblib.dump(
+            {"model": None, "baseline_method": best_model_name, "feature_cols": feature_cols},
+            f"{MODEL_DIR}/demand_forecast_model.pkl",
+        )
+        print(f"A baseline ({best_model_name}) outperformed both ML models — investigate "
+              "feature set before deploying an ML model (this is expected/fine at the "
+              "prototype stage; flagging per plan's 'select based on backtested performance, "
+              "not complexity' principle). Saved a baseline-forecast bundle so "
+              "generate_forecast.py still produces honest, non-stale forecasts.")
+
+
+if __name__ == "__main__":
+    main()

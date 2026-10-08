@@ -1,0 +1,26 @@
+# Business Agent — files that stay out of version control
+
+# secrets (template: .env.example)
+.env
+.streamlit/secrets.toml
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# raw data and uploads: large, and downloaded / added locally (see README)
+data/
+
+# everything the pipeline regenerates (python run_full_pipeline.py)
+models/*.pkl
+reports/
+bi_analytics/exports/
+powerbi/data_for_powerbi/
+
+# local backups, office files, logs
+_backup_*/
+*.pptx
+*.docx
+~$*
+*.log

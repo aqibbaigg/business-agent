@@ -1,0 +1,25 @@
+# UCI Online Retail — UK online gift wholesaler, Dec 2010 to Dec 2011 (cleaned copy:
+# cancellations already removed). No discount, no category, no cost.
+
+[source]
+name = "UCI Online Retail"
+file = "data/real_sources/uci_online_retail.csv"
+
+[fields]
+transaction_id   = "InvoiceNo"
+transaction_date = { column = "InvoiceDate", format = "%Y-%m-%d %H:%M:%S" }
+customer_id      = { column = "CustomerID", parse = "numeric_id" }   # stored as 17850.0
+product_id       = "StockCode"
+quantity         = "Quantity"
+unit_price       = "UnitPrice"
+net_sales        = { expr = "Quantity * UnitPrice" }
+product_name     = "Description"
+# discount_amount, category, store_id, unit_cost: not in this dataset
+
+[[cleaning]]
+name    = "guest / unknown customer (CustomerID 0)"
+drop_if = "customer_id == '0'"
+
+[[cleaning]]
+name    = "zero-price lines (samples, adjustments)"
+drop_if = "net_sales <= 0"
