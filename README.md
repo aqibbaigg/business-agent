@@ -117,8 +117,8 @@ refuses to touch a warehouse that already holds data.
 
 ```powershell
 pip install -r requirements-dev.txt
-pytest                    # 73 tests; the 10 marked "db" need PostgreSQL and a finished pipeline run
-pytest -m "not db"        # the 63 that need no database (model logic, app helpers, colour contrast, wiring)
+pytest                    # 77 tests; the 10 marked "db" need PostgreSQL and a finished pipeline run
+pytest -m "not db"        # the 67 that need no database (model logic, app helpers, colour contrast, wiring)
 ```
 
 The database tests also run `scripts/check_database.py` and open every app page
