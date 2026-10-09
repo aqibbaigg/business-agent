@@ -34,6 +34,11 @@ def test_compact(value, expected):
     assert c.fmt_compact(value) == expected
 
 
+@pytest.mark.parametrize("value, expected", [(833.6, "834"), (19_240.6, "19,241"), (245, "245"), (None, "—")])
+def test_whole_numbers_round_rather_than_cut_off(value, expected):
+    assert c.fmt_int(value) == expected
+
+
 def test_dollar_signs_are_escaped_for_markdown():
     assert c.esc("$5 to $6") == "\\$5 to \\$6"
 

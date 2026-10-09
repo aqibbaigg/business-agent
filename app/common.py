@@ -199,7 +199,7 @@ def fmt_compact(x):
 
 
 def fmt_int(x):
-    return "—" if x is None or pd.isna(x) else f"{int(x):,}"
+    return "—" if x is None or pd.isna(x) else f"{round(float(x)):,}"     # round, never cut off: 833.6 -> 834
 
 
 def friendly_date(d):

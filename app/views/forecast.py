@@ -105,34 +105,34 @@ st.caption("Discount depth is the forecast's strongest signal: deeper discounts 
 
 # --- all products -----------------------------------------------------------
 c.section("All forecast products", "Totals by category, and the full list to download", icon="table")
-left, right = st.columns([2, 3])
 cat = fc.groupby("category", as_index=False).forecast_30d.sum().sort_values("forecast_30d")
 fig = go.Figure(go.Bar(x=cat.forecast_30d, y=cat.category, orientation="h", marker_color=c.BLUE,
                        text=[c.fmt_int(v) for v in cat.forecast_30d], textposition="outside", cliponaxis=False,
                        hovertemplate="%{y}<br>%{x:,.0f} units in the next 30 days<extra></extra>"))
 c.label_room(fig, cat.forecast_30d)
-with left:
-    c.show(c.style(fig, height=max(240, 34 * len(cat) + 60), title="Next 30 days, by category"))
-with right:
-    show = fc[["product_name", "category", "sku", "forecast_7d", "forecast_30d", "forecast_90d"]].rename(columns={
-        "product_name": "Product", "category": "Category", "sku": "SKU",
-        "forecast_7d": "Next 7 days", "forecast_30d": "Next 30 days", "forecast_90d": "Next 90 days"})
-    export = show.copy()
+c.show(c.style(fig, height=max(240, 34 * len(cat) + 60), title="Next 30 days, by category"))
+
+# every forecast next to its likely range (full width: nine columns)
+horizons = (("7d", "7 days", "7-day range"), ("30d", "30 days", "30-day range"), ("90d", "90 days", "90-day range"))
+show = fc[["product_name", "category", "sku"]].rename(columns={"product_name": "Product", "category": "Category",
+                                                               "sku": "SKU"})
+export = show.copy()
+for k_, name, rng in horizons:
+    show[f"Next {name}"] = export[f"Next {name}"] = fc[f"forecast_{k_}"]
     if has_ranges:
-        show["30-day range"] = [f"{lo:,.0f}–{hi:,.0f}" for lo, hi in zip(fc.forecast_30d_low, fc.forecast_30d_high)]
-        for k_, name in (("7d", "7 days"), ("30d", "30 days"), ("90d", "90 days")):
-            export[f"{name} low"], export[f"{name} high"] = fc[f"forecast_{k_}_low"], fc[f"forecast_{k_}_high"]
-    st.dataframe(show, hide_index=True, height=380,
-                 column_config={"Product": st.column_config.TextColumn(width="medium"),
-                                "Category": st.column_config.TextColumn(width="small"),
-                                "SKU": st.column_config.TextColumn(width="small"),
-                                "30-day range": st.column_config.TextColumn(
-                                    width="small", help=f"Likely range ({level}) of the 30-day forecast"),
-                                **{k_: st.column_config.NumberColumn(k_.replace("Next ", ""), format="%.0f",
-                                                                     width="small")
-                                   for k_ in ("Next 7 days", "Next 30 days", "Next 90 days")}})
-    st.download_button("Download the forecast (CSV)", export.to_csv(index=False), "demand_forecast.csv",
-                       mime="text/csv", icon=":material/download:")
+        show[rng] = [f"{lo:,.0f}–{hi:,.0f}" for lo, hi in zip(fc[f"forecast_{k_}_low"], fc[f"forecast_{k_}_high"])]
+        export[f"{name} low"], export[f"{name} high"] = fc[f"forecast_{k_}_low"], fc[f"forecast_{k_}_high"]
+config = {"Product": st.column_config.TextColumn(width=250),
+          "Category": st.column_config.TextColumn(width=110),
+          "SKU": st.column_config.TextColumn(width=85)}
+for _, name, rng in horizons:
+    config[f"Next {name}"] = st.column_config.NumberColumn(name, format="%.0f", width=75)
+    config[rng] = st.column_config.TextColumn(rng, width=105, help=f"Likely range ({level}) of the {name} forecast")
+st.dataframe(show, hide_index=True, height=420, column_config=config)
+if has_ranges:
+    st.caption(f"Each range: in testing, {level} of real sales landed inside it.")
+st.download_button("Download the forecast (CSV)", export.to_csv(index=False), "demand_forecast.csv",
+                   mime="text/csv", icon=":material/download:")
 
 # --- how good / what drives it -------------------------------------------------
 with st.expander("How accurate is it, and what drives it?"):
