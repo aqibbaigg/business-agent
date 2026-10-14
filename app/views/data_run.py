@@ -287,8 +287,12 @@ if st.button("Load dataset", disabled=not (can_load and confirm) or c.busy(), ic
                 c.ROOT / "scripts", mapping=sel)
     st.rerun()
 
-c.step(4, "Run the models", f"Runs all {len(c.pipeline_steps())} steps on <b>{html.escape(current_name)}</b>: "
-                              "forecast, customer scoring, profit analysis, Power BI export and the final checks. "
+export_on = c.SETTINGS.get("pipeline", {}).get("power_bi_export", True)
+n_steps = len(c.pipeline_steps()) - (0 if export_on else 1)
+c.step(4, "Run the models", f"Runs {n_steps} steps on <b>{html.escape(current_name)}</b>: "
+                              "forecast, customer scoring, profit analysis, "
+                              + ("Power BI export and the final checks. " if export_on else
+                                 "and the final checks (the Power BI export is switched off for now). ") +
                               "About 15 minutes for 1.4 million sales lines; you can keep using the app meanwhile.",
        state="done" if ran else "current" if loaded_here else None)
 if st.button("Run all models", type="primary", disabled=c.busy(), icon=":material/play_arrow:"):

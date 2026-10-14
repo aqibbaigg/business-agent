@@ -68,6 +68,18 @@ def test_a_planned_promotion_narrows_the_forecast_error():
         assert iv["total_error_planned"][h] < iv["total_error"][h]     # knowing the plan helps
 
 
+def test_power_bi_checks_follow_the_export_switch():
+    from settings import SETTINGS
+    report = json.loads((ROOT / "reports" / "validation_report.json").read_text(encoding="utf-8"))
+    csv_checks = [ch for ch in report["checks"] if ch["section"] == 2 or "CSV" in ch["check"]]
+    assert csv_checks
+    if SETTINGS["pipeline"]["power_bi_export"]:
+        assert all(ch["status"] != "SKIP" for ch in csv_checks)
+    else:                                                             # old CSVs are not checked as if current
+        assert all(ch["status"] == "SKIP" for ch in csv_checks)
+    assert report["overall_status"] != "FAIL"
+
+
 @pytest.mark.slow
 def test_forecast_what_if_box():
     from streamlit.testing.v1 import AppTest

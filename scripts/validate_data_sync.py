@@ -3,7 +3,8 @@ Business Agent — Final Data Synchronization Validation
 
 Last step of run_full_pipeline.py. validate_and_explore.py checks the
 warehouse before any model runs; this script runs after every output exists
-(forecast, profit tables, Power BI exports) and proves four things:
+(forecast, profit tables, Power BI exports) and proves four things
+(the checks on the Power BI CSVs are SKIP while the export is switched off):
 
   1. Invoices/transactions: how many there are, and that every invoice total
      equals the sum of its lines (gross, discount, net, estimated min profit).
@@ -39,11 +40,15 @@ import pandas as pd
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from db import ANALYTICS_SCHEMA, WAREHOUSE_SCHEMA, read_sql, read_table, table_exists  # noqa: E402
+from settings import SETTINGS  # noqa: E402
 
 W, A = WAREHOUSE_SCHEMA, ANALYTICS_SCHEMA
 FLAT_CSV = ROOT / "bi_analytics" / "exports" / "fact_sales_flat.csv"
 FORECAST_CSV = ROOT / "bi_analytics" / "exports" / "demand_forecast_output.csv"
 REPORT_JSON = ROOT / "reports" / "validation_report.json"
+# Power BI export switched off in config/pipeline_settings.toml [pipeline]: the CSVs are an older snapshot
+EXPORT_ON = SETTINGS.get("pipeline", {}).get("power_bi_export", True)
+EXPORT_OFF_WHY = "Power BI export switched off (power_bi_export = false in config/pipeline_settings.toml)"
 STORED_ROUNDING = 0.005 + 1e-9   # analytics tables store metrics rounded to 2 dp
 WEIGHTING_TOL_PP = 0.05          # see section 3: residual from 2-dp rounding of line discount_pct
 
@@ -467,7 +472,9 @@ def validate_forecast_products(r):
     fc_ok = len(fc) == n and fc_u == n and fc_dup == 0 and not extra and not missing and sku_mismatch == 0
     r.check(sec, "forecast covers exactly the top products, once each", "PASS" if fc_ok else "FAIL",
             f"{len(fc)} rows", "FORECAST")
-    if FORECAST_CSV.exists():
+    if not EXPORT_ON:
+        r.check(sec, "Power BI forecast CSV = forecast table", "SKIP", EXPORT_OFF_WHY, "FORECAST")
+    elif FORECAST_CSV.exists():
         csv_rows = len(pd.read_csv(FORECAST_CSV, usecols=["product_id"]))
         r.check(sec, "Power BI forecast CSV = forecast table", "PASS" if csv_rows == len(fc) else "FAIL",
                 f"{csv_rows} rows", "FORECAST")
@@ -492,10 +499,18 @@ def skipped(r, section, tables, label):
     return {"skipped": why}
 
 
+def skipped_export(r):
+    """Power BI export switched off: its CSVs are an older snapshot, so section 2 is SKIP, not run on them."""
+    print("=== 2. fact_sales_flat Grain Validation ===")
+    r.check(2, "Power BI sales file validation", "SKIP", EXPORT_OFF_WHY, "ACTUAL")
+    print()
+    return {"skipped": EXPORT_OFF_WHY}
+
+
 def main():
     r = Report()
     s1 = validate_invoices(r)
-    s2 = validate_sales_flat(r)
+    s2 = validate_sales_flat(r) if EXPORT_ON else skipped_export(r)
     s3 = (skipped(r, 3, ["profit_by_category", "discount_optimization_recommendations"], "Discount metrics")
           or validate_discount_metrics(r))
     s4 = (skipped(r, 4, ["demand_features", "demand_forecast_output"], "Forecast products")
@@ -512,8 +527,11 @@ def main():
     print(f"   Invoice-line reconciliation:  {pf(s1['invoice_line_ok'])}")
     print(f"   Revenue reconciliation:       {pf(s1['revenue_ok'])}  ({money(s1['line_revenue'])})")
     print("\n2. FACT_SALES_FLAT VALIDATION")
-    print(f"   Rows:                         {s2['rows']:,}" if s2.get("rows") is not None else "   Rows: missing")
-    print(f"   Grain:                        {s2['grain']}")
+    if s2.get("skipped"):
+        print(f"   SKIPPED: {s2['skipped']}")
+    else:
+        print(f"   Rows:                         {s2['rows']:,}" if s2.get("rows") is not None else "   Rows: missing")
+        print(f"   Grain:                        {s2['grain']}")
     if s2.get("rows") is not None:
         print(f"   Duplicate grain keys:         {s2['duplicate_grain_keys']:,}")
         print(f"   Source reconciliation:        {pf(s2['source_ok'])}  "

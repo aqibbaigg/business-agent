@@ -37,7 +37,8 @@ else:
     k[0].metric("Passed", s["passed"], icon=":material/check_circle:")
     k[1].metric("Warnings", s["warnings"], icon=":material/warning:")
     k[2].metric("Failed", s["failed"], icon=":material/cancel:")
-    k[3].metric("Skipped", s.get("skipped", 0), icon=":material/skip_next:", help="Checks of models this dataset can't support")
+    k[3].metric("Skipped", s.get("skipped", 0), icon=":material/skip_next:", help="Checks of models this dataset can't support, and of the Power BI files while the "
+                                                     "export is switched off")
     sections = {1: "Invoices vs line items", 2: "Power BI sales file", 3: "Discount metrics", 4: "Forecast products"}
     checks = pd.DataFrame(vr["checks"])
     checks["Area"] = checks.section.map(sections)

@@ -105,7 +105,7 @@ cd scripts
 python check_dataset_readiness.py --all                                    # what each dataset supports
 python load_dataset.py ..\config\mappings\complete_journey.toml --reset    # load the warehouse (~2-3 min)
 cd ..
-python run_full_pipeline.py               # validation, all models, Power BI export, final checks (~15 min)
+python run_full_pipeline.py               # validation, all models, Power BI export (if on), final checks (~15 min)
 python scripts/check_database.py          # health check: expect 0 failed
 ```
 
@@ -296,6 +296,13 @@ generate_profit_recommendations.py  # one prioritized action list
 Power BI's **Get Data → Folder**. `fact_sales_flat.csv` has 1.44M rows (about
 240 MB); Power BI can also connect straight to PostgreSQL and skip the file.
 `docs/POWER_BI_SETUP_GUIDE.md` has the data model, DAX measures and page layouts.
+
+The export needs a few GB of free memory, so it is **switched off for now**
+(`power_bi_export = false` under `[pipeline]` in `config/pipeline_settings.toml`)
+while the models are being upgraded. The pipeline then skips it, the CSVs
+already in `bi_analytics/exports/` stay as they are (from the last export), and
+the final sync check reports its Power BI file checks as SKIP. Set it to `true`
+to export again.
 
 ## Remaining roadmap
 

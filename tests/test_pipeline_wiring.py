@@ -15,6 +15,16 @@ def test_every_result_table_is_health_checked():
     assert written <= set(health.ANALYTICS_TABLES), sorted(written - set(health.ANALYTICS_TABLES))
 
 
+def test_every_switch_names_a_step_and_a_setting():
+    from settings import SETTINGS
+    steps = {f"{folder}/{script}" for folder, script, *_ in pipeline.STEPS}
+    for step, key in pipeline.SWITCHES.items():
+        assert step in steps, step
+        assert key in SETTINGS["pipeline"], key
+        assert pipeline.switched_off(step) == (not SETTINGS["pipeline"][key])
+    assert not pipeline.switched_off("scripts/validate_data_sync.py")     # only listed steps can be switched off
+
+
 def test_validation_runs_last():
     assert pipeline.STEPS[-1][1] == "validate_data_sync.py"
 

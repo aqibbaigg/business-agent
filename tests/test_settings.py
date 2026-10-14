@@ -3,9 +3,13 @@ from settings import SETTINGS
 
 
 def test_every_section_is_present():
-    for section in ("general", "cost_estimate", "customer_scoring", "demand_forecast", "profit",
+    for section in ("general", "pipeline", "cost_estimate", "customer_scoring", "demand_forecast", "profit",
                     "price_elasticity", "margin_leakage"):
         assert section in SETTINGS, section
+
+
+def test_optional_steps_are_plain_switches():
+    assert isinstance(SETTINGS["pipeline"]["power_bi_export"], bool)
 
 
 def test_churn_windows_and_tiers():

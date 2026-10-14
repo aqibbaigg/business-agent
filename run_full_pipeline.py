@@ -14,6 +14,7 @@ the data supports (reports/loaded_dataset.json):
            results from a previously loaded dataset can never be mistaken for
            this one's. Steps that need a skipped module's output are skipped too.
 No report (warehouse built by the old build script): every step runs.
+Optional steps (SWITCHES) run only when switched on in config/pipeline_settings.toml [pipeline].
 
 Run this whenever data in the warehouse changes. It never modifies the
 warehouse itself. Loading the warehouse is a separate step:
@@ -27,6 +28,8 @@ import sys
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 REPORT = os.path.join(ROOT, "reports", "loaded_dataset.json")
+sys.path.insert(0, ROOT)
+from settings import SETTINGS  # noqa: E402
 
 # (folder, script, modules it needs, analytics tables it writes)
 STEPS = [
@@ -53,6 +56,13 @@ STEPS = [
     ("bi_analytics", "export_powerbi_datasets.py", [], []),
     ("scripts", "validate_data_sync.py", [], []),   # needs every output above; writes reports/validation_report.json
 ]
+# optional steps: step -> its on/off setting in config/pipeline_settings.toml [pipeline]
+SWITCHES = {"bi_analytics/export_powerbi_datasets.py": "power_bi_export"}
+
+
+def switched_off(name):
+    key = SWITCHES.get(name)
+    return key is not None and not SETTINGS.get("pipeline", {}).get(key, True)
 
 
 def load_readiness():
@@ -68,7 +78,6 @@ def load_readiness():
 
 
 def drop_tables(tables):
-    sys.path.insert(0, ROOT)
     from sqlalchemy import text
     from db import ANALYTICS_SCHEMA, get_engine
     with get_engine().begin() as conn:
@@ -110,6 +119,11 @@ def main():
             print("=" * 70)
             skipped.append(name)
             continue
+        if switched_off(name):
+            print(f"\n{'='*70}\nSKIPPED {name}\n  switched off: {SWITCHES[name]} = false in "
+                  f"config/pipeline_settings.toml [pipeline]\n{'='*70}")
+            skipped.append(name)
+            continue
         limited = [m for m in needs if mods.get(m, ("READY",))[0] == "LIMITED"]
         print(f"\n{'='*70}\nRunning {name}" + (f"   [LIMITED: {', '.join(limited)}]" if limited else "")
               + f"\n{'='*70}")
@@ -121,12 +135,16 @@ def main():
         ran.append(name)
 
     print("\n" + "=" * 70)
-    print(f"Full pipeline complete: {len(ran)} steps run, {len(skipped)} skipped for this dataset.")
+    print(f"Full pipeline complete: {len(ran)} steps run, {len(skipped)} skipped.")
     for s in skipped:
-        print(f"  skipped: {s}")
-    print("Results are in the business_agent_analytics schema;")
-    print("CSV snapshots for Power BI are in bi_analytics/exports/")
-    print("Open Power BI Desktop and refresh, or Get Data > Folder if this is the first run.")
+        print(f"  skipped: {s}" + (" (switched off)" if switched_off(s) else ""))
+    print("Results are in the business_agent_analytics schema.")
+    if switched_off("bi_analytics/export_powerbi_datasets.py"):
+        print("Power BI export is switched off: the CSVs in bi_analytics/exports/ are from the last export "
+              "and do not include this run.")
+    else:
+        print("CSV snapshots for Power BI are in bi_analytics/exports/")
+        print("Open Power BI Desktop and refresh, or Get Data > Folder if this is the first run.")
 
 
 if __name__ == "__main__":

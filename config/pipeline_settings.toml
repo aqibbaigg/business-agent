@@ -11,6 +11,11 @@
 [general]
 random_seed = 42                 # fixed so every run gives identical results
 
+[pipeline]                       # optional steps of run_full_pipeline.py
+power_bi_export = false          # CSV snapshots for Power BI (bi_analytics/exports/). The 1.4M-row sales file needs a
+                                 # few GB of free memory, so it is off while the models are being upgraded; the CSVs
+                                 # already there are kept (from the last export). Set true to export again.
+
 [cost_estimate]                  # minimum-cost estimate used when a dataset has no real cost
 percentile = 0.05                # low percentile of a product's net unit price, not the minimum, so one bad line can't set it
 min_lines  = 10                  # fewer sales than this: too little evidence, estimate left empty
