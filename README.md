@@ -88,7 +88,7 @@ folder). It opens in your browser at http://localhost:8501:
 |---|---|
 | **Data & Run** (input) | Pick a saved dataset or upload a CSV / Excel / Parquet file, match its columns (guessed for you), check it, load it, run all models, with live progress |
 | **Overview** | What is loaded, what each model can do with it, headline results |
-| **Demand Forecast** | Next 7 / 30 / 90 days per product, history vs forecast, accuracy |
+| **Demand Forecast** | Next 7 / 30 / 90 days per product with likely ranges, history vs forecast, a what-if box for planned promotions / discounts, accuracy |
 | **Customers** | Churn risk, segments, lifetime value; look up any customer; download the call list |
 | **Profit & Pricing** | Margins by category, a discount what-if simulator, price sensitivity, margin leakage |
 | **Data Quality** | Validation results, database health check, readiness of every dataset |
@@ -180,12 +180,29 @@ store x week) is loaded as `fact_promotions_weekly` (972,653 product-weeks):
 how many stores had each product on display and in the weekly mailer. Shops
 plan promotions ahead, so the forecast uses them. Tested before adding: one
 week ahead MAE 9.2 -> 8.6; 30-day total error 55 -> 46 units even when future
-promotions are unknown (44 when they are planned). For future weeks the
-forecast assumes each product's usual promotion level (its last 12 weeks);
-`generate_forecast.forecast_product(..., planned=...)` takes planned ones.
-After a heavily promoted holiday season that usual level is high, so early-2018
-forecasts assume promotions continue. (Campaigns and coupons were also tested
-in the churn model: no gain, not added.)
+promotions are unknown. (Campaigns and coupons were also tested in the churn
+model: no gain, not added.)
+
+**Future weeks: the usual level, or your plan.** For weeks ahead the forecast
+assumes each product's usual promotion level and discount: its average over
+the last 12 weeks (`generate_forecast.USUAL_LEVEL_COLS`). The discount used to
+be copied from the last week, which is often a deal week; assuming that deep
+discount for 12 weeks inflated the forecast. Switching to the usual level cut
+the 30-day total error from 46 to 39 units (90-day 158 -> 117) and the median
+30-day range from 1.85x to 1.17x the forecast in testing. After a heavily
+promoted holiday season the usual level is high, so early-2018 forecasts
+assume promotions continue. Holiday weeks as inputs were tested too: no gain
+(one-week MAE 8.594 -> 8.603), not added.
+
+A shop knows its promotions in advance, so the Forecast page has a **what-if
+box**: pick weeks, stores on display, stores in the mailer and a discount, and
+it re-runs that product's forecast with the plan
+(`forecast_product(..., planned=...)`; nothing is saved). Its ranges come from
+a second backtest that is told the real promotions and discount ahead
+(`quantiles_planned` in the model bundle): the 30-day total was then off by
+29 units on average instead of 39, and the 80% ranges still caught 80% / 79% /
+79% of real totals. A plan no past week of that product resembles gets a
+"never tried" warning.
 
 Two forecast safeguards: the calendar moves forward with each forecast week,
 and a forecast week is capped at the product's best week on record (recursive
@@ -196,10 +213,9 @@ an 80% range. `train_and_evaluate.py` re-runs the whole 12-week forecast from
 4 past start weeks, each with a model trained only on earlier weeks, and sizes
 the range from how far real sales landed (slower and faster sellers
 separately). Checked on start weeks left out of the sizing, the ranges caught
-78% / 79% / 79% of real 7 / 30 / 90-day sales. They are wide (median 30-day
-range ≈ 2× the forecast) because future promotions are unknown; with planned
-promotions they were about 21% narrower in testing. Weekly forecasts:
-`demand_forecast_weekly`.
+79% / 80% / 79% of real 7 / 30 / 90-day sales. Median 30-day range ≈ 1.3×
+the forecast (future promotions are unknown; the what-if box narrows it when
+they are planned). Weekly forecasts: `demand_forecast_weekly`.
 With one year of history the model can't learn yearly seasonality, so treat
 forecasts for strongly seasonal products after a holiday peak with caution.
 
@@ -290,7 +306,7 @@ Power BI's **Get Data → Folder**. `fact_sales_flat.csv` has 1.44M rows (about
    Advisor weekly brief.
 3. **Ready for clients** — login and roles, scheduled runs and incremental
    loads, email digest, PDF reports, Docker deployment.
-4. **More accuracy and value** — promotions in the forecast: done. Next:
-   holidays and planned promotions / discounts as a what-if, model health
-   tracking, profit-aware discount advice, basket analysis, real cost upload,
-   reorder planner.
+4. **More accuracy and value** — promotions in the forecast, and a what-if
+   box for planned promotions / discounts: done (holidays tested, no gain).
+   Next: model health tracking, profit-aware discount advice, basket
+   analysis, real cost upload, reorder planner.

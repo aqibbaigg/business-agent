@@ -29,18 +29,21 @@ class RecordingModel:
         return [10.0]
 
 
-def test_promotions_use_the_plan_else_the_usual_level():
+def test_promotions_and_discount_use_the_plan_else_the_usual_level():
     weeks = pd.date_range("2017-01-02", periods=16, freq="W-MON")
     hist = pd.DataFrame({"week_start": weeks, "quantity": 5.0, "week_index": range(16),
-                         "display_stores": [0] * 12 + [4, 4, 0, 0], "mailer_stores": [0] * 14 + [6, 6]})
+                         "display_stores": [0] * 12 + [4, 4, 0, 0], "mailer_stores": [0] * 14 + [6, 6],
+                         "avg_discount_pct": [0.0] * 15 + [40.0]})        # the last week before the forecast: a deal
     model = RecordingModel()
     first_week = weeks[-1] + pd.Timedelta(weeks=1)
-    gf.forecast_product(1, hist, model, None, ["display_stores", "mailer_stores", "lag_1"],
-                        planned={"mailer_stores": {first_week: 30}})
-    usual = hist[["display_stores", "mailer_stores"]].tail(gf.RECENT_WEEKS).mean()
+    gf.forecast_product(1, hist, model, None, ["display_stores", "mailer_stores", "avg_discount_pct", "lag_1"],
+                        planned={"mailer_stores": {first_week: 30}, "avg_discount_pct": {first_week: 25}})
+    usual = hist[["display_stores", "mailer_stores", "avg_discount_pct"]].tail(gf.RECENT_WEEKS).mean()
     assert model.rows[0]["mailer_stores"] == 30                          # the planned promotion
+    assert model.rows[0]["avg_discount_pct"] == 25                       # the planned discount
     assert model.rows[0]["display_stores"] == pytest.approx(usual.display_stores)
     assert model.rows[1]["mailer_stores"] == pytest.approx(usual.mailer_stores)   # no plan for week 2: usual level
+    assert model.rows[1]["avg_discount_pct"] == pytest.approx(usual.avg_discount_pct)   # not last week's 40% deal
     assert len(model.rows) == gf.HORIZON_WEEKS
 
 
@@ -77,3 +80,9 @@ def test_ranges_hit_their_level_on_unseen_start_weeks(backtest_samples):
     assert set(coverage) == {"7d", "30d", "90d"}
     for v in coverage.values():
         assert 0.72 <= v <= 0.88
+
+
+def test_total_error_is_the_average_miss_per_horizon():
+    cases = pd.DataFrame({"kind": ["total"] * 4 + ["week"], "h": ["7d", "7d", "30d", "30d", "1"],
+                          "forecast": [10, 20, 100, 100, 5], "actual": [12, 16, 90, 130, 50]})
+    assert te.total_error(cases) == {"7d": 3.0, "30d": 20.0}             # weekly cases are not totals

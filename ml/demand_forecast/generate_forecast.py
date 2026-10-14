@@ -38,10 +38,12 @@ LAGS = SETTINGS["demand_forecast"]["lags"]
 ROLL_WINDOWS = SETTINGS["demand_forecast"]["roll_windows"]
 HORIZONS = {"7d": 1, "30d": 4, "90d": 12}       # the plan's named horizons, in forecast weeks
 RECENT_WEEKS = 12                               # "recent average": slower / faster sellers, usual promotion level
-# Known-ahead inputs: promotions are planned before the week, so a forecast week takes the planned value when one
-# is given and otherwise the product's usual level (its average over the last RECENT_WEEKS weeks). Measured on past
-# weeks, assuming the usual level still beat the forecast without promotions (30-day error 55 -> 46 units).
-PLANNED_COLS = ("display_stores", "mailer_stores")
+# Inputs a shop plans ahead (promotions, discount). A forecast week takes the planned value when one is given and
+# otherwise the product's usual level: its average over the last RECENT_WEEKS weeks. Measured on past weeks:
+#   promotions at the usual level beat leaving them out (30-day error 55 -> 46 units);
+#   the usual discount beat copying last week's (46 -> 39; 30-day range 1.85x -> 1.17x the forecast), because the
+#   last week before a forecast is often a promotion week whose deep discount would be assumed to last 12 weeks.
+USUAL_LEVEL_COLS = ("display_stores", "mailer_stores", "avg_discount_pct")
 
 
 def load():
@@ -74,9 +76,9 @@ def forecast_product(product_id, history, model, baseline_method, feature_cols, 
     with a 'quantity' column plus the static (non-time-series) feature values
     already present. Category/price are approximated forward using the most
     recent known values (acceptable for a first prototype); the calendar
-    (month/quarter/year) moves forward with each forecast week. Promotion
-    columns (PLANNED_COLS) take planned[col][week_start] when given, else the
-    product's usual level.
+    (month/quarter/year) moves forward with each forecast week. Promotions and
+    discount (USUAL_LEVEL_COLS) take the product's usual level; planned[col][week_start]
+    overrides any input for that week (planned promotions, a planned discount).
 
     If backtesting picked a baseline over an ML model (model is None), the
     same baseline logic used in train_and_evaluate.py is applied here —
@@ -89,7 +91,7 @@ def forecast_product(product_id, history, model, baseline_method, feature_cols, 
     # the same "no unsupported number" principle as the dormant-product rule below.
     best_week_on_record = max(series) if series else 0
     last_row = history.iloc[-1].copy()
-    usual = {c: float(history[c].tail(RECENT_WEEKS).mean()) for c in PLANNED_COLS if c in history}
+    usual = {c: float(history[c].tail(RECENT_WEEKS).mean()) for c in USUAL_LEVEL_COLS if c in history}
     planned = planned or {}
     forecasts = []
 
@@ -110,8 +112,11 @@ def forecast_product(product_id, history, model, baseline_method, feature_cols, 
                            ("year", week_start.year)):
             if col in row.index:
                 row[col] = value
-        for col, value in usual.items():
-            row[col] = planned.get(col, {}).get(week_start, value)
+        for col, value in usual.items():          # promotions and discount: the usual level unless planned
+            row[col] = value
+        for col, plan in planned.items():         # anything planned for this week (promotions, discount, ...)
+            if week_start in plan and col in row.index:
+                row[col] = plan[week_start]
 
         # A product with zero sales in every one of its last 12 known weeks
         # (all lag_* features simultaneously 0) is a feature combination the

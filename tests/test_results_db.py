@@ -58,6 +58,35 @@ def test_promotions_reach_the_forecast():
     assert feats.quantity[feats.mailer_stores > 0].mean() > feats.quantity[feats.mailer_stores == 0].mean()
 
 
+def test_a_planned_promotion_narrows_the_forecast_error():
+    ev = json.loads((ROOT / "reports" / "demand_forecast_evaluation.json").read_text(encoding="utf-8"))
+    iv = ev["intervals"]
+    if ev["selected_model"] not in ("lightgbm", "xgboost"):           # a baseline ignores promotions and discount
+        return
+    for h in ("7d", "30d", "90d"):
+        assert 0.7 <= iv["coverage_planned"][h] <= 0.9                 # the what-if ranges hold their 80% too
+        assert iv["total_error_planned"][h] < iv["total_error"][h]     # knowing the plan helps
+
+
+@pytest.mark.slow
+def test_forecast_what_if_box():
+    from streamlit.testing.v1 import AppTest
+    at = AppTest.from_file(str(ROOT / "app" / "app.py"), default_timeout=300)
+    at.run()
+    at.switch_page("views/forecast.py")
+    at.run()
+    discount = [s for s in at.slider if (s.key or "").startswith("whatif_discount_")]
+    assert len(discount) == 1
+    plain = len(at.metric)
+    discount[0].set_value(0 if discount[0].value else 20).run()      # plan another discount for the next 4 weeks
+    assert not at.exception, [e.message for e in at.exception]
+    labels = [m.label for m in at.metric]
+    assert len(at.metric) == plain + 4 and "In the planned weeks" in labels
+    assert all("vs usual" in m.delta for m in at.metric[plain:])
+    at.selectbox[0].set_value(at.selectbox[0].options[1]).run()       # another product: plan starts over
+    assert len(at.metric) == plain
+
+
 @pytest.mark.slow
 def test_database_health_check_passes():
     run = subprocess.run([sys.executable, "check_database.py"], cwd=ROOT / "scripts", capture_output=True,

@@ -1,4 +1,5 @@
 import joblib
+import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
@@ -114,7 +115,146 @@ if {"display_stores", "mailer_stores"} <= set(hist.columns) and hist[["display_s
     c.show(fig)
     st.caption("Promotions are planned ahead, so the forecast uses them: weeks when more stores put the product on "
                "display or in the weekly mailer sell more. For future weeks it assumes the product's usual promotion "
-               "level (its average over the last 12 weeks).")
+               "level and discount (its average over the last 12 weeks); try your own plan just below.")
+
+# --- what-if: a planned promotion or discount ----------------------------------------
+MODEL_FILE = c.ROOT / "models" / "demand_forecast_model.pkl"
+# (input, widget key, label, unit, phrase, how far from every past week counts as "never tried")
+PLANNABLE = (("display_stores", "whatif_display", "Stores putting it on display", "stores",
+              "on display in {:.0f} stores", 10),
+             ("mailer_stores", "whatif_mailer", "Stores putting it in the mailer", "stores",
+              "in the mailer in {:.0f} stores", 10),
+             ("avg_discount_pct", "whatif_discount", "Average discount (% off)", "% off", "{:.0f}% off", 5))
+
+
+@st.cache_resource(show_spinner=False)
+def forecast_engine(model_mtime):
+    """The live forecast code and model (a new run saves a new model file, which reloads them)."""
+    return c.load_module("ml/demand_forecast/generate_forecast.py", "generate_forecast"), joblib.load(MODEL_FILE)
+
+
+def what_if():
+    """Re-run this product's forecast with a planned promotion / discount. Nothing is saved."""
+    if not MODEL_FILE.exists():
+        st.info("No forecast model is saved yet: run the pipeline first.")
+        return
+    gf, bundle = forecast_engine(MODEL_FILE.stat().st_mtime)
+    model, cols = bundle.get("model"), bundle["feature_cols"]
+    if model is None:
+        st.info(f"The forecast in use ({MODEL_NAMES.get(bundle.get('baseline_method'), 'a simple rule')}) only "
+                "repeats past sales, so a planned promotion or discount would not change it.")
+        return
+    inputs = [p for p in PLANNABLE if p[0] in cols and p[0] in hist]
+    if not inputs:
+        st.info("This dataset gives the forecast no promotion or discount inputs to plan.")
+        return
+    history = hist.reset_index(drop=True)
+    future = [last + pd.Timedelta(weeks=i) for i in range(1, gf.HORIZON_WEEKS + 1)]
+    names = [f"{w:%d %b %Y}" for w in future]
+    # one set of inputs per product, so each starts at its own usual level (a browser keeps a widget's value
+    # under the same key even when its default changes)
+    first, final = st.select_slider("Weeks of the plan (week starting)", names, value=(names[0], names[3]),
+                                    key=f"whatif_weeks_{pid}")
+    span = future[names.index(first):names.index(final) + 1]
+    plan, untried = {}, []
+    boxes = st.columns(len(inputs))
+    for box, (col, key, name, unit, phrase, near) in zip(boxes, inputs):
+        usual = float(history[col].tail(gf.RECENT_WEEKS).mean())
+        top = max(int(np.ceil(feats[col].max())), round(usual))
+        tip = (f"Usual: {usual:.1f} {unit} a week (its average over the last {gf.RECENT_WEEKS} weeks), which "
+               f"the forecast above assumes. Highest in the data: {top}.")
+        if col == "avg_discount_pct":
+            value = box.slider(name, 0, top, round(usual), step=1, key=f"{key}_{pid}", help=tip)
+        else:
+            value = box.number_input(name, 0, top, round(usual), step=1, key=f"{key}_{pid}", help=tip)
+        if value != round(usual):                              # untouched inputs keep the exact usual level
+            plan[col] = {w: float(value) for w in span}
+            seen = history[col].to_numpy(dtype=float)
+            closest = seen[np.abs(seen - value).argmin()]
+            if abs(closest - value) > near:                    # the model has no week like it to learn from
+                untried.append(f"{phrase.format(value)} (closest past week: {phrase.format(closest)})")
+    if not plan:
+        st.caption(":material/info: Change the stores or the discount to see what the plan would do. They start at "
+                   "this product's usual level, the one the forecast above assumes.")
+        return
+
+    if untried:
+        st.warning("Never tried on this product: " + "; ".join(untried) + ". No past week looks like this plan, "
+                   "so treat the forecast below as a rough guess.", icon=":material/warning:")
+    base = [f["forecast_qty"] for f in gf.forecast_product(pid, history, model, None, cols)]
+    alt = [f["forecast_qty"] for f in gf.forecast_product(pid, history, model, None, cols, plan)]
+    planned = [w in span for w in future]
+    q_all = bundle.get("intervals") or {}
+    q, q_plan = q_all.get("quantiles"), q_all.get("quantiles_planned") or q_all.get("quantiles")
+    recent = {p: g.quantity.tail(gf.RECENT_WEEKS).mean()
+              for p, g in feats.sort_values("week_start").groupby("product_id") if len(g) >= 12}
+    band = gf.seller_bands(recent).get(pid, "low")
+
+    def rng(value, kind, h, known):                            # measured with the plan known, where it covers h
+        src = q_plan if known else q
+        return gf.apply_range(value, src[kind][h][band]) if src else (np.nan, np.nan)
+
+    in_span, base_span = sum(a for a, p in zip(alt, planned) if p), sum(b for b, p in zip(base, planned) if p)
+    m = st.columns(4)
+    m[0].metric("In the planned weeks", c.fmt_int(in_span), delta=f"{in_span - base_span:+,.0f} vs usual",
+                icon=":material/campaign:", help=f"Units over the {len(span)} planned weeks, against the forecast "
+                                                 "at the usual level")
+    totals = {}
+    for i, (h, n) in enumerate(gf.HORIZONS.items(), start=1):
+        total, before = sum(alt[:n]), sum(base[:n])
+        totals[h] = (total, *rng(total, "total", h, all(planned[:n])))
+        m[i].metric(f"Next {h.replace('d', ' days')}", c.fmt_int(total), delta=f"{total - before:+,.0f} vs usual",
+                    icon=":material/date_range:")
+    if q:
+        st.caption(f":material/swap_vert: **Likely range ({level}) with the plan** · "
+                   + " · ".join(f"{h.replace('d', ' days')} {c.fmt_int(lo)}–{c.fmt_int(hi)}"
+                                for h, (_, lo, hi) in totals.items()))
+
+    weekly_rng = [rng(a, "week", str(i + 1), p) for i, (a, p) in enumerate(zip(alt, planned))]
+    recent_hist = history.tail(12)
+    fig = go.Figure()
+    fig.add_vrect(x0=span[0] - pd.Timedelta(days=3.5), x1=span[-1] + pd.Timedelta(days=3.5), fillcolor=c.GRID,
+                  opacity=0.45, line_width=0, layer="below")
+    fig.add_scatter(x=recent_hist.week_start, y=recent_hist.quantity, name="Units sold", mode="lines+markers",
+                    line=dict(color=c.BLUE, width=2), marker=dict(size=7),
+                    hovertemplate="Week of %{x|%d %b %Y}<br>%{y:,.0f} units<extra></extra>")
+    if q:
+        fig.add_scatter(x=future, y=[hi for _, hi in weekly_rng], mode="lines", line=dict(width=0),
+                        hoverinfo="skip", showlegend=False)
+        fig.add_scatter(x=future, y=[lo for lo, _ in weekly_rng], mode="lines", line=dict(width=0), fill="tonexty",
+                        fillcolor="rgba(27, 175, 122, 0.14)", name=f"Likely range with the plan ({level})",
+                        hoverinfo="skip")
+    for y, name, line in ((base, "Forecast, usual level", dict(color=c.ORANGE, width=2, dash="dash")),
+                          (alt, "Forecast with the plan", dict(color=c.AQUA, width=2))):
+        fig.add_scatter(x=[last] + future, y=[history.quantity.iloc[-1]] + y, name=name, mode="lines+markers",
+                        line=line, marker=dict(size=7),
+                        hovertemplate="Week of %{x|%d %b %Y}<br>%{y:,.0f} units · " + name.lower() + "<extra></extra>")
+    fig.add_vline(x=last, line_width=1, line_color=c.AXIS)
+    c.style(fig, height=340, title="Units per week: usual level vs with the plan", legend=True, y_title="Units")
+    fig.update_layout(legend_traceorder="normal")
+    c.show(fig)
+
+    with st.expander("Week by week"):
+        table = pd.DataFrame({"Week starting": names, "Planned": ["Yes" if p else "" for p in planned],
+                              "Usual level": base, "With the plan": alt})
+        if q:
+            table[f"Likely range ({level})"] = [f"{c.fmt_int(lo)}–{c.fmt_int(hi)}" for lo, hi in weekly_rng]
+        st.dataframe(table, hide_index=True, column_config={
+            "Usual level": st.column_config.NumberColumn(format="%.0f"),
+            "With the plan": st.column_config.NumberColumn(format="%.0f")})
+
+    err, err_plan, hit = iv.get("total_error") or {}, iv.get("total_error_planned") or {}, iv.get("coverage_planned") or {}
+    tested = (f" Tested on past weeks: told the real promotions and discount ahead, the forecast's 30-day totals "
+              f"were off by {err_plan['30d']:.0f} units on average instead of {err['30d']:.0f}, and its {level} range "
+              f"caught {hit['30d']:.0%} of real totals." if "30d" in err and "30d" in err_plan and "30d" in hit else "")
+    st.caption("Shaded weeks: the plan. Weeks after it also move a little, because each forecast week builds on the "
+               "ones before it. A week is still never forecast above the product's best week on record." + tested
+               + " Nothing is saved: the forecast above and the download stay at the usual level.")
+
+
+c.section("Plan a promotion: what if?", "Tell the forecast about a promotion or discount you are planning for this "
+          "product and see how many units it should sell", icon="sliders")
+what_if()
 
 # --- all products -----------------------------------------------------------
 c.section("All forecast products", "Totals by category, and the full list to download", icon="table")

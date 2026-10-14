@@ -133,10 +133,13 @@ def walk_forward_backtest(df, feature_cols, model_builder, model_name):
     return avg
 
 
-def recursive_backtest(df, feature_cols, model_name):
+def recursive_backtest(df, feature_cols, model_name, planned=False):
     """Re-run the live 12-week forecast from past start weeks; one row per product, start week and
-    horizon (each single week ahead, and the 7/30/90-day totals) with the forecast and what really sold."""
-    from generate_forecast import HORIZONS, RECENT_WEEKS, forecast_product, seller_bands  # the live recursion
+    horizon (each single week ahead, and the 7/30/90-day totals) with the forecast and what really sold.
+    planned=True: the forecast is told the real promotions and discount of the weeks it forecasts, as when a
+    shop has planned them (this sizes the ranges of the Forecast page's what-if box)."""
+    from generate_forecast import (HORIZONS, RECENT_WEEKS, USUAL_LEVEL_COLS, forecast_product,  # the live recursion
+                                   seller_bands)
 
     weeks = sorted(df.week_start.unique())
     starts = [len(weeks) - HORIZON_WEEKS - k * FOLD_SIZE_WEEKS for k in range(INTERVAL_ORIGINS)]
@@ -148,15 +151,17 @@ def recursive_backtest(df, feature_cols, model_name):
         model = MODEL_BUILDERS[model_name]() if model_name in MODEL_BUILDERS else None
         if model is not None:
             model.fit(train[feature_cols], train[TARGET])
-        actual = {pid: g[TARGET].values for pid, g in ahead.groupby("product_id")}
+        future = {pid: g for pid, g in ahead.groupby("product_id")}
         histories = {pid: h.reset_index(drop=True) for pid, h in train.groupby("product_id") if len(h) >= 12}
         bands = seller_bands({pid: h[TARGET].tail(RECENT_WEEKS).mean() for pid, h in histories.items()})
         for pid, hist in histories.items():
-            sold = actual.get(pid)
-            if sold is None or len(sold) < HORIZON_WEEKS:
+            g = future.get(pid)
+            if g is None or len(g) < HORIZON_WEEKS:
                 continue
+            sold = g[TARGET].values
+            plan = ({c: dict(zip(g.week_start, g[c])) for c in USUAL_LEVEL_COLS if c in g} if planned else None)
             fc = [f["forecast_qty"] for f in
-                  forecast_product(pid, hist, model, None if model is not None else model_name, feature_cols)]
+                  forecast_product(pid, hist, model, None if model is not None else model_name, feature_cols, plan)]
             base = {"start": str(pd.Timestamp(weeks[s]).date()), "product_id": pid, "band": bands[pid]}
             rows += [{**base, "kind": "week", "h": str(i + 1), "forecast": fc[i], "actual": float(sold[i])}
                      for i in range(HORIZON_WEEKS)]
@@ -186,6 +191,12 @@ def interval_coverage(samples, level=INTERVAL_LEVEL):
             lo, hi = apply_range(row.forecast, q["total"][row.h][row.band])
             hits.setdefault(row.h, []).append(lo <= row.actual <= hi)
     return {h: round(float(np.mean(v)), 3) for h, v in hits.items()}
+
+
+def total_error(samples):
+    """{horizon: average units the 7/30/90-day total missed by} over every product and start week."""
+    tot = samples[samples.kind == "total"]
+    return {h: round(float((g.forecast - g.actual).abs().mean()), 1) for h, g in tot.groupby("h", sort=False)}
 
 
 def main():
@@ -222,13 +233,21 @@ def main():
     intervals = None
     if len(samples) and samples.start.nunique() >= 2:
         intervals = {"level": INTERVAL_LEVEL, "quantiles": interval_quantiles(samples),
-                     "coverage": interval_coverage(samples), "start_weeks": sorted(samples.start.unique()),
+                     "coverage": interval_coverage(samples), "total_error": total_error(samples),
+                     "start_weeks": sorted(samples.start.unique()),
                      "products": int(samples.product_id.nunique()),
                      "method": "quantiles of log((actual + 1) / (forecast + 1)) from the recursive backtest, "
                                "per week ahead and per horizon total, slower and faster sellers separately"}
         print(f"  {len(samples):,} forecast-vs-actual cases from start weeks {', '.join(intervals['start_weeks'])}")
         print(f"  {INTERVAL_LEVEL:.0%} range hit rate on start weeks left out of the sizing: "
               + ", ".join(f"{h} {v:.0%}" for h, v in intervals["coverage"].items()))
+        # ranges for a confirmed plan (Forecast page what-if): promotions and discount known ahead
+        known = recursive_backtest(df, feature_cols, best_model_name, planned=True)
+        intervals["quantiles_planned"] = interval_quantiles(known)
+        intervals["coverage_planned"] = interval_coverage(known)
+        intervals["total_error_planned"] = total_error(known)
+        print("  with promotions and discount planned: hit rate "
+              + ", ".join(f"{h} {v:.0%}" for h, v in intervals["coverage_planned"].items()))
     else:
         print("  Not enough history for at least two start weeks; forecasts will have no ranges.")
 
@@ -237,7 +256,7 @@ def main():
     os.makedirs("../../reports", exist_ok=True)
     with open(REPORT_PATH, "w") as f:
         json.dump({"results": results, "selected_model": best_model_name,
-                   "intervals": {k: v for k, v in (intervals or {}).items() if k != "quantiles"} or None},
+                   "intervals": {k: v for k, v in (intervals or {}).items() if not k.startswith("quantiles")} or None},
                   f, indent=2)
     print(f"Evaluation report saved to {REPORT_PATH}")
 
