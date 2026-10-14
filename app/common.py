@@ -483,6 +483,8 @@ THEMES = {
                   "deep": "#064e3b", "soft": "#e5f6ef"},
     "quality":   {"stops": ("#5c1d08", "#8f2f10", "#933d0a", "#922727"), "accent": "#b45309", "accent2": "#c2410c",
                   "deep": "#7c2d12", "soft": "#fdf1e3"},
+    "health":    {"stops": ("#032f36", "#064e57", "#0b5560", "#14476b"), "accent": "#0f766e", "accent2": "#0e7490",
+                  "deep": "#115e59", "soft": "#e2f5f3"},
 }
 
 

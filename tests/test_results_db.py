@@ -80,6 +80,50 @@ def test_power_bi_checks_follow_the_export_switch():
     assert report["overall_status"] != "FAIL"
 
 
+def test_model_health_covers_every_model_that_ran():
+    from conftest import load_module
+    mh = load_module("scripts/model_health.py", "model_health_under_test")
+    checks, drift = table("model_health_checks"), table("model_input_drift")
+    assert set(checks.status) <= {"GOOD", "WATCH", "PROBLEM", "INFO"}
+    for model, module in (("Demand forecast", "demand_forecast"), ("Churn", "churn_prediction")):
+        assert (model in set(checks.model)) == (not mh.module_blocked(module)), model
+    churn = drift[drift.model == "Churn"]
+    if len(churn):                                   # every churn input is compared with its training data
+        import joblib
+        assert set(churn.input) == set(joblib.load(ROOT / "models" / "churn_model.pkl")["feature_cols"])
+
+
+def test_model_health_is_quiet_on_random_halves_of_real_data():
+    """Noise control: two random halves of the churn training data must never look different."""
+    import joblib
+    import numpy as np
+    from conftest import load_module
+    mh = load_module("scripts/model_health.py", "model_health_under_test")
+    train = table("customer_features")
+    cols = joblib.load(ROOT / "models" / "churn_model.pkl")["feature_cols"]
+    rng = np.random.default_rng(7)
+    for _ in range(20):
+        half = rng.random(len(train)) < 0.5
+        d = mh.drift("Churn", train[half], train[~half], cols, {}, {})
+        assert set(d.status) == {"GOOD"} and d.psi.max() < mh.SOMEWHAT, d.sort_values("psi").tail(3)
+
+
+def test_model_health_flags_the_old_tenure_bug_on_real_data():
+    """Planted problem: score tenure without the Step 1 cap, as before the fix -> PROBLEM."""
+    from conftest import load_module
+    from db import WAREHOUSE_SCHEMA, read_sql
+    mh = load_module("scripts/model_health.py", "model_health_under_test")
+    train, now = table("customer_features"), table("customer_features_current")
+    first = read_sql(f"SELECT customer_id, MIN(transaction_date) AS first FROM {WAREHOUSE_SCHEMA}.fact_sales "
+                     "GROUP BY customer_id", parse_dates=["first"])
+    last = pd.Timestamp(read_sql(f"SELECT MAX(transaction_date) AS d FROM {WAREHOUSE_SCHEMA}.fact_sales").d.iloc[0])
+    bug = now.merge(first, on="customer_id").assign(tenure_days=lambda d: (last - d["first"]).dt.days)
+    today = mh.drift("Churn", train, now, ["tenure_days"], {}, mh.CHURN_NOTES)
+    planted = mh.drift("Churn", train, bug, ["tenure_days"], {}, mh.CHURN_NOTES)
+    assert today.status.iloc[0] != "PROBLEM"                           # today's capped tenure: expected
+    assert planted.status.iloc[0] == "PROBLEM" and planted.outside_range_share.iloc[0] > 0.5
+
+
 @pytest.mark.slow
 def test_forecast_what_if_box():
     from streamlit.testing.v1 import AppTest
@@ -108,7 +152,7 @@ def test_database_health_check_passes():
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("page", ["overview", "data_run", "forecast", "customers", "profit", "quality"])
+@pytest.mark.parametrize("page", ["overview", "data_run", "forecast", "customers", "profit", "quality", "health"])
 def test_app_page_runs_without_errors(page):
     from streamlit.testing.v1 import AppTest
     at = AppTest.from_file(str(ROOT / "app" / "app.py"), default_timeout=300)

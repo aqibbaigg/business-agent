@@ -4,7 +4,7 @@ Business Agent — Run Everything
 Reads the PostgreSQL warehouse and regenerates every analytics output,
 in dependency order:
   validation -> demand forecast -> customer scoring ->
-  profit optimization -> Power BI exports -> final sync validation
+  profit optimization -> model health -> Power BI exports -> final sync validation
 
 Adapts to the loaded dataset. scripts/load_dataset.py records which modules
 the data supports (reports/loaded_dataset.json):
@@ -53,6 +53,7 @@ STEPS = [
      ["discount_optimization_recommendations"]),
     ("ml/profit_optimization", "margin_leakage.py", ["margin_leakage"], ["margin_leakage_report"]),
     ("ml/profit_optimization", "generate_profit_recommendations.py", ["profit_intelligence"], []),
+    ("scripts", "model_health.py", [], ["model_health_checks", "model_input_drift"]),   # leaves out blocked models
     ("bi_analytics", "export_powerbi_datasets.py", [], []),
     ("scripts", "validate_data_sync.py", [], []),   # needs every output above; writes reports/validation_report.json
 ]

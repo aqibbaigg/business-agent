@@ -37,7 +37,8 @@ pages = {
         st.Page("views/customers.py", title="Customers", icon=":material/groups:"),
         st.Page("views/profit.py", title="Profit & Pricing", icon=":material/payments:"),
     ],
-    "Checks": [st.Page("views/quality.py", title="Data Quality", icon=":material/verified:")],
+    "Checks": [st.Page("views/quality.py", title="Data Quality", icon=":material/verified:"),
+               st.Page("views/health.py", title="Model Health", icon=":material/health_and_safety:")],
 }
 nav = st.navigation(pages)
 

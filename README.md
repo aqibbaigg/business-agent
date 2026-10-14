@@ -92,6 +92,7 @@ folder). It opens in your browser at http://localhost:8501:
 | **Customers** | Churn risk, segments, lifetime value; look up any customer; download the call list |
 | **Profit & Pricing** | Margins by category, a discount what-if simulator, price sensitivity, margin leakage |
 | **Data Quality** | Validation results, database health check, readiness of every dataset |
+| **Model Health** | Can you trust the models? Each against a simple rule, whether its ranges and chances hold, whether today's data looks like what it learned from, and every run's headline numbers |
 
 Long tasks (loading, running the models) run in the background: you can keep
 using the app, and every page refreshes when they finish.
@@ -105,7 +106,7 @@ cd scripts
 python check_dataset_readiness.py --all                                    # what each dataset supports
 python load_dataset.py ..\config\mappings\complete_journey.toml --reset    # load the warehouse (~2-3 min)
 cd ..
-python run_full_pipeline.py               # validation, all models, Power BI export (if on), final checks (~15 min)
+python run_full_pipeline.py               # validation, all models, model health, Power BI export (if on), final checks (~15 min)
 python scripts/check_database.py          # health check: expect 0 failed
 ```
 
@@ -150,6 +151,7 @@ business_agent/
 │   ├── build_from_complete_journey.py  # Original Complete Journey loader (kept as a fallback)
 │   ├── build_from_real_data.py         # Previous UCI + Superstore loader (not used)
 │   ├── validate_and_explore.py         # First pipeline step: integrity, sync, signals
+│   ├── model_health.py                 # After the models: accuracy vs a rule, honest ranges, input drift
 │   ├── validate_data_sync.py           # Last pipeline step: 20 reconciliation checks
 │   └── check_database.py               # Health check of warehouse + analytics
 ├── ml/                           # demand_forecast, customer_scoring, profit_optimization
@@ -290,6 +292,33 @@ generate_profit_recommendations.py  # one prioritized action list
   decline in estimated minimum margin, each attributed to a lower selling price
   or deeper discounting. A cost driver can't be detected without real cost data.
 
+## Model Health (`scripts/model_health.py`)
+
+Runs after the models, every run, and writes `model_health_checks` and
+`model_input_drift`. For the demand forecast and the churn model it checks:
+
+- **Better than a simple rule?** Forecast: units off per week vs "repeat
+  last week" (8.6 vs 14.0), overall and in the latest test weeks. Churn:
+  PR-AUC vs random picking (0.44 vs 0.09, 4.7x); 46% of the riskiest 10%
+  really left.
+- **Honest ranges and chances?** 80% forecast ranges caught 79 / 80 / 79%;
+  churn scores add up to 8.5% expected leavers vs 9.3% seen in training.
+- **Is today's data like what it learned from?** Per input: PSI (10 bins
+  cut on the training data; under 0.10 the same, over 0.25 very different),
+  the share of rows outside the training range, and how much the model relies
+  on the input. Differences that come from how a model is built carry a note
+  (the forecast's calendar moves past its training weeks; future weeks use
+  usual-level promotions and the forecast's own smoother history; churn
+  tenure is capped). An input outside its training range is a **Problem**
+  unless it is the calendar. Tested: random halves of the same data are never
+  flagged (largest PSI 0.04), and the Step 1 tenure bug planted back in is
+  flagged at once (88% of households outside the training range). Re-scoring
+  with one input changed was tried as an "effect on the score" measure and
+  rejected: it moved on yes/no inputs even when nothing had changed.
+
+Each run's headline numbers are appended to `reports/model_health_history.jsonl`,
+so later runs can be compared. The Overview page shows one line per model.
+
 ## BI Analytics (`bi_analytics/`, `docs/`)
 
 `export_powerbi_datasets.py` writes flat CSVs to `bi_analytics/exports/` for
@@ -313,7 +342,7 @@ to export again.
    Advisor weekly brief.
 3. **Ready for clients** — login and roles, scheduled runs and incremental
    loads, email digest, PDF reports, Docker deployment.
-4. **More accuracy and value** — promotions in the forecast, and a what-if
-   box for planned promotions / discounts: done (holidays tested, no gain).
-   Next: model health tracking, profit-aware discount advice, basket
+4. **More accuracy and value** — promotions in the forecast, a what-if
+   box for planned promotions / discounts (holidays tested, no gain), and a
+   model health page: done. Next: profit-aware discount advice, basket
    analysis, real cost upload, reorder planner.

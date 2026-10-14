@@ -134,6 +134,9 @@ for i, (key, name) in enumerate(c.MODULE_NAMES.items()):
         st.markdown(c.STATUS_BADGE[status])
         st.caption(reasons[0] if reasons else
                    "All needed inputs are present." if status == "READY" else "Some inputs are missing.")
+        if key == "powerbi_export" and not c.SETTINGS.get("pipeline", {}).get("power_bi_export", True):
+            st.caption(":material/pause_circle: Switched off for now (`power_bi_export` in "
+                       "config/pipeline_settings.toml): runs skip it.")
 
 # --- last checks --------------------------------------------------------
 vr = c.read_json(c.REPORTS / "validation_report.json")
@@ -144,3 +147,15 @@ if vr:
            + (f", {s_.get('skipped', 0)} skipped" if s_.get("skipped") else "")
            + f" ({pd.Timestamp(vr['generated_at']):%d %b %Y, %H:%M}). Details on **Data Quality**.")
     (st.success if good else st.error)(msg, icon=":material/verified:" if good else ":material/error:")
+
+health = c.table("model_health_checks")
+if health is not None and len(health):
+    rank = {"PROBLEM": 0, "WATCH": 1, "GOOD": 2}
+    words = {"PROBLEM": "problem", "WATCH": "worth a look", "GOOD": "healthy"}
+    state = {m: min((s for s in g.status if s in rank), key=rank.get, default="GOOD") for m, g in health.groupby("model")}
+    worst = min(state.values(), key=rank.get)
+    msg = ("**Model health:** " + " · ".join(f"{m} {words[s]}" for m, s in state.items())
+           + ". Details on **Model Health**.")
+    {"GOOD": st.success, "WATCH": st.warning, "PROBLEM": st.error}[worst](
+        msg, icon={"GOOD": ":material/health_and_safety:", "WATCH": ":material/visibility:",
+                   "PROBLEM": ":material/error:"}[worst])

@@ -45,9 +45,12 @@ ANALYTICS_TABLES = [
     "profit_by_category", "profit_by_segment", "profit_by_product", "high_revenue_high_discount_products",
     "monthly_margin_waterfall", "price_elasticity_by_category",
     "discount_optimization_recommendations", "margin_leakage_report",
+    "model_health_checks", "model_input_drift",
 ]
 # Findings tables where "nothing found" is a legitimate outcome, not a broken step
-MAY_BE_EMPTY = {"margin_leakage_report"}
+MAY_BE_EMPTY = {"margin_leakage_report": "none met the significance test",
+                "model_health_checks": "no learned model ran for this dataset",
+                "model_input_drift": "no learned model ran for this dataset"}
 # Warehouse tables no supported dataset has data for (purchases, stock counts, expenses)
 NO_SOURCE_DATA = {"fact_purchases", "fact_inventory", "fact_expenses"}
 
@@ -249,7 +252,7 @@ def check_analytics(r, mods):
             continue
         rows = scalar(f'SELECT COUNT(*) FROM {ANALYTICS_SCHEMA}."{t}"')
         if rows == 0 and t in MAY_BE_EMPTY:
-            r.line("PASS", f"{t:38} {rows:>6,} rows (none met the significance test — a valid result)")
+            r.line("PASS", f"{t:38} {rows:>6,} rows ({MAY_BE_EMPTY[t]} — a valid result)")
         else:
             r.line("PASS" if rows else "FAIL", f"{t:38} {rows:>6,} rows")
     if missing:
