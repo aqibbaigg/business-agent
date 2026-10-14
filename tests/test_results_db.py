@@ -80,6 +80,23 @@ def test_power_bi_checks_follow_the_export_switch():
     assert report["overall_status"] != "FAIL"
 
 
+def test_discount_advice_is_judged_by_profit():
+    from conftest import load_module
+    do = load_module("ml/profit_optimization/discount_optimization.py", "discount_optimization_under_test")
+    dr = table("discount_optimization_recommendations")
+    for r in dr.itertuples():
+        if r.avg_discount_pct < do.TEST_CUT_PP or not do.usable_elasticity(r):
+            continue
+        assert r.scenario_profit_change >= r.revenue_with_cost * r.scenario_net_revenue_change_pct / 100 - 0.01
+        if pd.isna(r.break_even_margin_pct):                          # revenue rises: profit at any margin
+            assert r.recommendation.startswith("Reduce discount (a cut raises revenue")
+        elif r.margin_pct >= r.break_even_margin_pct:
+            assert r.recommendation.startswith("Hold")
+        else:
+            assert r.recommendation.startswith("Reduce discount")
+            assert f"{r.break_even_margin_pct / 100:.0%}" in r.recommendation
+
+
 def test_model_health_covers_every_model_that_ran():
     from conftest import load_module
     mh = load_module("scripts/model_health.py", "model_health_under_test")

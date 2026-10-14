@@ -14,6 +14,8 @@ in the source).
 import sys
 from pathlib import Path
 
+import pandas as pd
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from db import read_table, table_exists  # noqa: E402
 from settings import SETTINGS  # noqa: E402
@@ -80,9 +82,11 @@ def main():
         pass
     elif len(actionable):
         for _, r in actionable.iterrows():
-            print(f"  - {r.category}: elasticity evidence supports reducing discount from "
-                  f"{r.avg_discount_pct}%. Estimated revenue impact: "
-                  f"{r.scenario_net_revenue_change_pct:+.1f}% if cut by 2pp.")
+            profit = (f" Estimated profit impact: {'up to ' if not r.get('margin_is_real', False) else ''}"
+                      f"{'+' if r.scenario_profit_change >= 0 else '-'}${abs(r.scenario_profit_change):,.0f}."
+                      if pd.notna(r.get("scenario_profit_change")) else "")
+            print(f"  - {r.category}: {r.recommendation.split(' (')[0].lower()} (now {r.avg_discount_pct}%). "
+                  f"Revenue impact of a 2pp cut: {r.scenario_net_revenue_change_pct:+.1f}%.{profit}")
     else:
         print(f"  No category currently has strong enough elasticity evidence to commit to a "
               f"discount cut. {len(testable)} categories are candidates for a small controlled "

@@ -90,7 +90,7 @@ folder). It opens in your browser at http://localhost:8501:
 | **Overview** | What is loaded, what each model can do with it, headline results |
 | **Demand Forecast** | Next 7 / 30 / 90 days per product with likely ranges, history vs forecast, a what-if box for planned promotions / discounts, accuracy |
 | **Customers** | Churn risk, segments, lifetime value; look up any customer; download the call list |
-| **Profit & Pricing** | Margins by category, a discount what-if simulator, price sensitivity, margin leakage |
+| **Profit & Pricing** | Margins by category, a discount what-if with profit and break-even margin, advice for every category, price sensitivity, margin leakage |
 | **Data Quality** | Validation results, database health check, readiness of every dataset |
 | **Model Health** | Can you trust the models? Each against a simple rule, whether its ranges and chances hold, whether today's data looks like what it learned from, and every run's headline numbers |
 
@@ -273,7 +273,7 @@ generate_scorecard.py    # one row per household + priority follow-up flag
 profit_intelligence.py           # revenue, real discount, estimated minimum profit by category/segment/product;
                                  # high-revenue high-discount list; monthly minimum-profit bridge
 price_elasticity.py              # elasticity per category (product + week effects, clustered errors)
-discount_optimization.py         # elasticity-informed discount recommendations
+discount_optimization.py         # discount advice judged by profit (break-even margin per category)
 margin_leakage.py                # products whose estimated minimum margin is declining significantly
 generate_profit_recommendations.py  # one prioritized action list
 ```
@@ -281,10 +281,23 @@ generate_profit_recommendations.py  # one prioritized action list
 **Result on The Complete Journey:**
 - Real promotion discounts give real price signal: **9 of 12 estimable
   categories have a significant elasticity** (e.g. GROCERY −2.8, MEAT −1.2,
-  PRODUCE −0.9). Recommendations: hold discounts in price-sensitive categories,
-  reduce them in insensitive ones (DRUG GM, PRODUCE, DELI, PASTRY,
-  SEAFOOD-PCKGD), and no action where the average discount is below the 2-point
-  test cut.
+  PRODUCE −0.9).
+- **Discount advice is judged by profit, not revenue.** A 2-point discount cut
+  raises the price paid, loses some units, and the units not sold no longer
+  cost anything. The cut raises profit when the margin is below the
+  **break-even margin** (about 1 / |elasticity|, the textbook profit-maximising
+  markup). Our cost is the highest plausible cost, so our margin is a minimum
+  and a profit gain is an upper limit. Result: reduce at any margin in DRUG GM,
+  PRODUCE, DELI, PASTRY, SEAFOOD-PCKGD (revenue rises too); **reduce if your
+  margin is below 80% / 78%** in MEAT / NUTRITION (practically always); **below
+  34% / 32%** in GROCERY / MEAT-PCKGD (depends on real cost; up to +$24.9K /
+  +$1.8K profit a year). The revenue-only rule said "hold" for these four (70%
+  of revenue). Tested first: the advice of all 9 categories stayed the same
+  with the elasticity's 95% interval and with each half of the year on its own.
+  A 0-5 point "best cut size" sweep was rejected (it always chose the largest
+  cut, an artefact of one constant elasticity). With real cost the conditions
+  are decided automatically. Caveat: each category is judged alone; deep
+  GROCERY deals may also bring shoppers in for other categories.
 - `high_revenue_high_discount_products` replaces the old low-margin list: the
   top-500-revenue products with above-median real discount rates (250 products)
   — the biggest real discount spend.
@@ -344,5 +357,5 @@ to export again.
    loads, email digest, PDF reports, Docker deployment.
 4. **More accuracy and value** — promotions in the forecast, a what-if
    box for planned promotions / discounts (holidays tested, no gain), and a
-   model health page: done. Next: profit-aware discount advice, basket
+   model health page, profit-aware discount advice: done. Next: basket
    analysis, real cost upload, reorder planner.

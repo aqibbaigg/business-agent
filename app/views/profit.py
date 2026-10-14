@@ -61,7 +61,8 @@ with b:
 st.caption("Read across: a category with big sales but a thin margin brings revenue, a high-margin one brings profit.")
 
 # --- discount simulator ------------------------------------------------------------
-c.section("Discount what-if", "Try a smaller discount and see what happens to price, units and revenue", icon="sliders")
+c.section("Discount what-if", "Try a smaller discount and see what happens to price, units, revenue and profit",
+          icon="sliders")
 dr = c.table("discount_optimization_recommendations")
 if dr is None:
     c.not_available("discount_optimization", "Discount advice")
@@ -89,6 +90,36 @@ else:
             m[2].metric("Net revenue", f"{net_pct:+.1f}%")
             m[3].metric("≈ per year", c.fmt_money(row.revenue * net_pct / 100, cur),
                         help="Net revenue change × this category's sales over the data period")
+            if "margin_pct" in row and pd.notna(row.margin_pct):        # profit view (older runs: revenue only)
+                real = bool(row.margin_is_real)
+                *_, dgp, be = dopt.profit_scenario(row.avg_discount_pct, row.elasticity if usable else 0.0,
+                                                   row.margin_pct / 100, cut)
+                gain = row.revenue_with_cost * dgp
+                p = st.columns(4)
+                p[0].metric("Profit ≈ per year" if real else "Profit ≈ per year (at most)", c.fmt_money(gain, cur),
+                            help="Revenue change minus the cost of the units sold, over the data period. "
+                                 + ("" if real else "Uses our lowest margin estimate, so this is the most the cut "
+                                                    "could add; the gain shrinks as the real margin rises."))
+                p[1].metric("Margin" if real else "Margin (lowest estimate)", f"{row.margin_pct:.0f}%",
+                            help="Real gross margin" if real else
+                                 "Our cost is the highest plausible cost, so the real margin is at least this")
+                p[2].metric("Break-even margin", "any" if be == float("inf") else f"{be:.0%}",
+                            help="The cut raises profit when the margin is below this. 'any': revenue rises too, so "
+                                 "profit rises whatever the margin")
+                if be == float("inf"):
+                    word, verdict = "Rises", ("Profit rises at any margin: the cut raises revenue and saves cost."
+                                              if usable else "If units stay the same, the cut is pure margin gain.")
+                elif row.margin_pct / 100 >= be:
+                    word, verdict = "Falls", (f"Profit falls: {'the' if real else 'even the lowest'} margin is above "
+                                              "the break-even, so the revenue lost outweighs the cost saved.")
+                elif real:
+                    word, verdict = "Rises", ("Profit rises: the margin is below the break-even, so the cost saved "
+                                              "outweighs the revenue lost.")
+                else:
+                    word, verdict = "Depends", (f"Profit rises if your real margin is below {be:.0%}: the "
+                                                        "cut loses some revenue but saves more in cost.")
+                p[3].metric("Profit", word, help="Judged with the margin shown")
+                st.markdown(f":material/payments: **{verdict}**")
             if usable:
                 kind = "very price-sensitive" if row.elasticity <= -1 else "not very price-sensitive"
                 st.markdown(f"Customers here are **{kind}** (elasticity {row.elasticity:.2f}: a 1% price rise "
@@ -96,8 +127,30 @@ else:
             else:
                 st.markdown("There is **no reliable evidence** of how customers here react to price, so units are "
                             "assumed to stay the same. Test the change in a few stores before rolling it out.")
-            st.caption(f"Model advice: **{row.recommendation}**. A planning estimate that assumes cost stays the "
-                       "same, not a guarantee.")
+            st.caption(c.esc(f"Model advice (judged by profit): **{row.recommendation}**. A planning estimate that "
+                             "assumes the cost per unit stays the same, not a guarantee."))
+
+    if "break_even_margin_pct" in dr:                          # every category's advice, judged by profit
+        act = dr[~dr.recommendation.str.startswith("No action")]
+        real = bool(act.margin_is_real.any())
+        table = pd.DataFrame({
+            "Category": act.category,
+            "Advice": act.recommendation.str.split(" [(]").str[0],
+            "Before (revenue only)": act.revenue_only_recommendation,
+            "Break-even margin": ["—" if r.startswith("Test") else "any" if pd.isna(v) else f"{v:.0f}%"
+                                  for v, r in zip(act.break_even_margin_pct, act.recommendation)],
+            "Margin" if real else "Margin (lowest est.)": ["" if pd.isna(v) else f"{v:.0f}%" for v in act.margin_pct],
+            "Revenue, 2-pt cut": [f"{v:+.1f}%" for v in act.scenario_net_revenue_change_pct],
+            "Profit, 2-pt cut" if real else "Profit, 2-pt cut (at most)":
+                ["" if pd.isna(v) else c.fmt_money(v, cur) for v in act.scenario_profit_change]})
+        with st.expander(f"Advice for every category ({len(act)} with a discount to cut)", expanded=True):
+            st.table(table, hide_index=True, border="horizontal")
+            st.caption("Break-even margin: a cut raises profit when the margin is below it ('any': revenue rises "
+                       "too; '—': no reliable price-sensitivity estimate, so units are assumed to stay the same). " + ("" if real else "Our margin is the lowest estimate, so the real one is at least "
+                                                   "that: where it is below the break-even, the advice depends on "
+                                                   "your real cost. ")
+                       + "Test categories have no reliable price-sensitivity estimate: try a cut in a few stores "
+                         "first.")
 
 # --- price sensitivity -------------------------------------------------------------
 el = c.table("price_elasticity_by_category")
