@@ -481,6 +481,8 @@ def load_warehouse(tables):
     with engine.begin() as conn:
         conn.exec_driver_sql(SCHEMA_SQL.read_text(encoding="utf-8"))
     for name in WAREHOUSE_TABLES:
+        if name not in tables:              # an optional table this build does not make (promotions)
+            continue
         tables[name].to_sql(name, engine, schema=WAREHOUSE_SCHEMA, if_exists="append",
                             index=False, method="multi", chunksize=5000)
     with engine.begin() as conn:
@@ -534,7 +536,7 @@ def main():
 
     print("\nDone. Row counts:")
     for name in WAREHOUSE_TABLES:
-        print(f"  {WAREHOUSE_SCHEMA}.{name}: {len(tables[name]):,} rows")
+        print(f"  {WAREHOUSE_SCHEMA}.{name}: {len(tables.get(name, ())):,} rows")
 
     print(f"\nReal-data date range: {dim_date.date_key.min().date()} to {dim_date.date_key.max().date()}")
     print("NOTE: ml/customer_scoring/feature_engineering.py's CUTOFF_DATE must fall inside this")

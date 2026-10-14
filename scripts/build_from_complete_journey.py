@@ -408,6 +408,9 @@ def load_warehouse(tables):
     with engine.begin() as conn:
         conn.exec_driver_sql(SCHEMA_SQL.read_text(encoding="utf-8"))
         for name in WAREHOUSE_TABLES:
+            if name not in tables:          # an optional table this build does not make (promotions)
+                print(f"  {WAREHOUSE_SCHEMA}.{name}: not built here (left empty)")
+                continue
             copy_table(conn, name, tables[name])
             print(f"  {WAREHOUSE_SCHEMA}.{name}: {len(tables[name]):,} rows")
 

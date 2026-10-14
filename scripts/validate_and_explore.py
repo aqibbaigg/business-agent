@@ -40,6 +40,7 @@ def check_referential_integrity(d):
         (d["fact_sales_items"].product_id, d["dim_product"].product_id, "fact_sales_items.product_id"),
         (d["fact_sales_items"].transaction_id, d["fact_sales"].transaction_id, "fact_sales_items.transaction_id"),
         (d["dim_product"].primary_supplier_id.dropna(), d["dim_supplier"].supplier_id, "dim_product.primary_supplier_id"),
+        (d["fact_promotions_weekly"].product_id, d["dim_product"].product_id, "fact_promotions_weekly.product_id"),
     ]
     issues = 0
     for child, parent, label in checks:

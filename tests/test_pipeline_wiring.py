@@ -17,3 +17,10 @@ def test_every_result_table_is_health_checked():
 
 def test_validation_runs_last():
     assert pipeline.STEPS[-1][1] == "validate_data_sync.py"
+
+
+def test_every_warehouse_table_is_in_the_schema():
+    from db import WAREHOUSE_TABLES
+    schema = (ROOT / "sql" / "schema.sql").read_text(encoding="utf-8")
+    for t in WAREHOUSE_TABLES:
+        assert f"CREATE TABLE {t} (" in schema, t

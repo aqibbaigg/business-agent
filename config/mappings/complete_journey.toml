@@ -41,6 +41,16 @@ key       = "household_id"
 key_parse = "numeric_id"
 columns   = { age = "age", income = "income", home_ownership = "home_ownership", marital_status = "marital_status", household_size = "household_size", household_comp = "household_comp", kids_count = "kids_count" }
 
+# Optional: in-store promotions (planned ahead, so the demand forecast may use them).
+# One source row per product, store and week; loaded as per-product weekly store counts
+# (business_agent.fact_promotions_weekly). Display / mailer code "0" means "not promoted".
+[promotions]
+file       = "data/real_sources/complete_journey/promotions.rds"
+product_id = { column = "product_id", parse = "numeric_id" }
+week       = { column = "week", week_1_starts = "2016-12-26" }   # week 1 = 1 Jan 2017, in the week of Mon 26 Dec
+on_display = "display_location != '0'"
+in_mailer  = "mailer_location != '0'"
+
 # How codes are written in the warehouse (the codes the current warehouse uses).
 [warehouse]
 customer_code_prefix = "HH-"

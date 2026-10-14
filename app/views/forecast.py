@@ -101,7 +101,20 @@ st.caption((f"Shaded: the likely range. When this forecast was re-run from past 
 fig = go.Figure(go.Bar(x=hist.week_start, y=hist.avg_discount_pct, marker_color=c.BLUE,
                        hovertemplate="Week of %{x|%d %b %Y}<br>%{y:.1f}% average discount<extra></extra>"))
 c.show(c.style(fig, height=220, title="Average discount on this product, per week", y_title="% off"))
-st.caption("Discount depth is the forecast's strongest signal: deeper discounts usually mean more units.")
+st.caption("Deeper discounts usually mean more units.")
+
+if {"display_stores", "mailer_stores"} <= set(hist.columns) and hist[["display_stores", "mailer_stores"]].to_numpy().sum():
+    fig = go.Figure()
+    for col, name, color in (("display_stores", "On display", c.BLUE), ("mailer_stores", "In the mailer", c.ORANGE)):
+        fig.add_scatter(x=hist.week_start, y=hist[col], name=name, mode="lines+markers", line=dict(color=color, width=2),
+                        marker=dict(size=7), hovertemplate="Week of %{x|%d %b %Y}<br>%{y:,.0f} stores · " + name.lower()
+                                                            + "<extra></extra>")
+    c.style(fig, height=260, title="Promotions on this product: stores per week", legend=True, y_title="Stores")
+    fig.update_yaxes(rangemode="tozero")
+    c.show(fig)
+    st.caption("Promotions are planned ahead, so the forecast uses them: weeks when more stores put the product on "
+               "display or in the weekly mailer sell more. For future weeks it assumes the product's usual promotion "
+               "level (its average over the last 12 weeks).")
 
 # --- all products -----------------------------------------------------------
 c.section("All forecast products", "Totals by category, and the full list to download", icon="table")
@@ -165,7 +178,8 @@ with st.expander("How accurate is it, and what drives it?"):
         return (imp / imp.sum() * 100).sort_values(ascending=False).head(10)
 
     def friendly(f):
-        names = {"avg_discount_pct": "Discount %", "avg_unit_price": "Shelf price", "list_price": "Normal price",
+        names = {"display_stores": "Stores with it on display", "mailer_stores": "Stores with it in the mailer",
+                 "avg_discount_pct": "Discount %", "avg_unit_price": "Shelf price", "list_price": "Normal price",
                  "estimated_max_unit_cost": "Estimated cost", "week_index": "Week number", "month": "Month",
                  "quarter": "Quarter", "year": "Year"}
         if f in names:

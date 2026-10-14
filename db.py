@@ -29,6 +29,7 @@ ANALYTICS_SCHEMA = os.getenv("PG_ANALYTICS_SCHEMA", "business_agent_analytics")
 WAREHOUSE_TABLES = [  # FK-safe load order: dimensions before facts
     "dim_date", "dim_location", "dim_supplier", "dim_product", "dim_customer",
     "fact_sales", "fact_sales_items", "fact_purchases", "fact_inventory", "fact_expenses",
+    "fact_promotions_weekly",          # optional source: empty when a dataset has no promotions
 ]
 
 _engine = None

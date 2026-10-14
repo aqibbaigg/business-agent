@@ -117,8 +117,8 @@ refuses to touch a warehouse that already holds data.
 
 ```powershell
 pip install -r requirements-dev.txt
-pytest                    # 77 tests; the 10 marked "db" need PostgreSQL and a finished pipeline run
-pytest -m "not db"        # the 67 that need no database (model logic, app helpers, colour contrast, wiring)
+pytest                    # 82 tests; the 11 marked "db" need PostgreSQL and a finished pipeline run
+pytest -m "not db"        # the 71 that need no database (model logic, app helpers, colour contrast, wiring)
 ```
 
 The database tests also run `scripts/check_database.py` and open every app page
@@ -163,16 +163,29 @@ business_agent/
 ## Demand Forecasting (`ml/demand_forecast/`)
 
 ```
-feature_engineering.py   # top 200 products x complete weeks: lags, rolling stats, calendar, real price/discount
+feature_engineering.py   # top 200 products x complete weeks: lags, rolling stats, calendar, real price/discount,
+                         # promotions (stores with the product on display / in the mailer) when the dataset has them
 train_and_evaluate.py    # baselines vs LightGBM/XGBoost, 4-fold walk-forward backtest
 generate_forecast.py     # recursive 7/30/90-day forecast per product
 ```
 
 **Result on The Complete Journey:** LightGBM beat both baselines —
-MAE 9.3 units/week vs 12.3 for the 4-week moving average (about 25% lower),
-across a 4-fold walk-forward backtest. Scope is the top 200 products by
-revenue (68K products exist, most selling a few times a year), over 40
-complete weeks after lag warm-up.
+MAE 8.6 units/week vs 12.3 for the 4-week moving average and 14.0 for
+"repeat last week", across a 4-fold walk-forward backtest. Scope is the top
+200 products by revenue (68K products exist, most selling a few times a
+year), over 40 complete weeks after lag warm-up.
+
+**Promotions.** The Complete Journey's `promotions.rds` (20.9M rows, product x
+store x week) is loaded as `fact_promotions_weekly` (972,653 product-weeks):
+how many stores had each product on display and in the weekly mailer. Shops
+plan promotions ahead, so the forecast uses them. Tested before adding: one
+week ahead MAE 9.2 -> 8.6; 30-day total error 55 -> 46 units even when future
+promotions are unknown (44 when they are planned). For future weeks the
+forecast assumes each product's usual promotion level (its last 12 weeks);
+`generate_forecast.forecast_product(..., planned=...)` takes planned ones.
+After a heavily promoted holiday season that usual level is high, so early-2018
+forecasts assume promotions continue. (Campaigns and coupons were also tested
+in the churn model: no gain, not added.)
 
 Two forecast safeguards: the calendar moves forward with each forecast week,
 and a forecast week is capped at the product's best week on record (recursive
@@ -183,9 +196,10 @@ an 80% range. `train_and_evaluate.py` re-runs the whole 12-week forecast from
 4 past start weeks, each with a model trained only on earlier weeks, and sizes
 the range from how far real sales landed (slower and faster sellers
 separately). Checked on start weeks left out of the sizing, the ranges caught
-80% / 79% / 79% of real 7 / 30 / 90-day sales. They are wide (median 30-day
-range ≈ 2× the forecast): weekly grocery sales swing with promotions the data
-doesn't include yet. Weekly forecasts: `demand_forecast_weekly`.
+78% / 79% / 79% of real 7 / 30 / 90-day sales. They are wide (median 30-day
+range ≈ 2× the forecast) because future promotions are unknown; with planned
+promotions they were about 21% narrower in testing. Weekly forecasts:
+`demand_forecast_weekly`.
 With one year of history the model can't learn yearly seasonality, so treat
 forecasts for strongly seasonal products after a holiday peak with caution.
 
@@ -276,6 +290,7 @@ Power BI's **Get Data → Folder**. `fact_sales_flat.csv` has 1.44M rows (about
    Advisor weekly brief.
 3. **Ready for clients** — login and roles, scheduled runs and incremental
    loads, email digest, PDF reports, Docker deployment.
-4. **More accuracy and value** — promotions / campaign / coupon data, basket
-   analysis, reorder planner, real cost upload, profit-aware discount advice,
-   model health tracking.
+4. **More accuracy and value** — promotions in the forecast: done. Next:
+   holidays and planned promotions / discounts as a what-if, model health
+   tracking, profit-aware discount advice, basket analysis, real cost upload,
+   reorder planner.

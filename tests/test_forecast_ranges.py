@@ -19,6 +19,31 @@ def test_range_contains_forecast_and_stays_positive(forecast, lo_hi):
     assert 0 <= low <= forecast <= high
 
 
+class RecordingModel:
+    """Stands in for the forecast model and keeps every input row it is asked about."""
+    def __init__(self):
+        self.rows = []
+
+    def predict(self, X):
+        self.rows.append(X.iloc[0].to_dict())
+        return [10.0]
+
+
+def test_promotions_use_the_plan_else_the_usual_level():
+    weeks = pd.date_range("2017-01-02", periods=16, freq="W-MON")
+    hist = pd.DataFrame({"week_start": weeks, "quantity": 5.0, "week_index": range(16),
+                         "display_stores": [0] * 12 + [4, 4, 0, 0], "mailer_stores": [0] * 14 + [6, 6]})
+    model = RecordingModel()
+    first_week = weeks[-1] + pd.Timedelta(weeks=1)
+    gf.forecast_product(1, hist, model, None, ["display_stores", "mailer_stores", "lag_1"],
+                        planned={"mailer_stores": {first_week: 30}})
+    usual = hist[["display_stores", "mailer_stores"]].tail(gf.RECENT_WEEKS).mean()
+    assert model.rows[0]["mailer_stores"] == 30                          # the planned promotion
+    assert model.rows[0]["display_stores"] == pytest.approx(usual.display_stores)
+    assert model.rows[1]["mailer_stores"] == pytest.approx(usual.mailer_stores)   # no plan for week 2: usual level
+    assert len(model.rows) == gf.HORIZON_WEEKS
+
+
 def test_slow_and_fast_sellers_split_at_the_median():
     assert gf.seller_bands({1: 1, 2: 5, 3: 9, 4: 20}) == {1: "low", 2: "low", 3: "high", 4: "high"}
 

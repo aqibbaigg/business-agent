@@ -131,6 +131,10 @@ def loaded_dataset():
         for field, table in (("store_id", "dim_location"), ("supplier_id", "dim_supplier")):
             if fields.get(field) == "not mapped":
                 empty_ok[table] = f"EMPTY (this dataset has no {field})"
+        if not (rep.get("promotions") or {}).get("provided"):
+            empty_ok["fact_promotions_weekly"] = "EMPTY (this dataset has no promotions)"
+    else:
+        empty_ok["fact_promotions_weekly"] = "EMPTY (loaded by the original build, which has no promotions)"
     return name, mods or {}, real, empty_ok
 
 

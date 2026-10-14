@@ -46,6 +46,18 @@ def test_forecast_ranges_contain_the_forecast():
     assert (first - fc.set_index("product_id").forecast_7d).abs().max() < 0.06    # same numbers, two tables
 
 
+def test_promotions_reach_the_forecast():
+    report = json.loads((ROOT / "reports" / "loaded_dataset.json").read_text(encoding="utf-8"))
+    feats = table("demand_features")
+    if not (report.get("promotions") or {}).get("provided"):
+        assert "display_stores" not in feats                         # no promotions: forecast as before
+        return
+    assert len(table("fact_promotions_weekly")) == report["promotions"]["product_weeks"]
+    promoted = feats[["display_stores", "mailer_stores"]].sum(axis=1) > 0
+    assert 0.2 < promoted.mean() < 0.95                               # some weeks promoted, not all
+    assert feats.quantity[feats.mailer_stores > 0].mean() > feats.quantity[feats.mailer_stores == 0].mean()
+
+
 @pytest.mark.slow
 def test_database_health_check_passes():
     run = subprocess.run([sys.executable, "check_database.py"], cwd=ROOT / "scripts", capture_output=True,

@@ -328,6 +328,44 @@ def build_tables(tx, mapping, has_real_cost):
     return t, notes
 
 
+PROMO_COLS = ["product_id", "week_start", "display_stores", "mailer_stores"]
+
+
+def build_promotions(mapping, products):
+    """fact_promotions_weekly from the mapping's optional [promotions] section: for each product and Monday week,
+    how many stores had it on display and how many in the weekly mailer. Source rows are product x store x week;
+    products are matched to the warehouse by their original code (sku). Returns (table, report note);
+    the table is empty when the dataset has no promotions."""
+    spec = mapping.get("promotions")
+    if not spec:
+        return pd.DataFrame(columns=PROMO_COLS), {"provided": False}
+    raw = gate.read_file(spec["file"])
+    pid = gate.field_spec(spec["product_id"])
+    code = raw[pid["column"]]
+    code = (gate.numeric_id(code) if pid.get("parse") == "numeric_id" else code).astype("string").str.strip()
+    week = spec["week"]
+    if isinstance(week, dict) and "week_1_starts" in week:     # weeks numbered 1, 2, ... from a given Monday
+        first = pd.Timestamp(week["week_1_starts"])
+        week_start = first + pd.to_timedelta((pd.to_numeric(raw[week["column"]]) - 1) * 7, unit="D")
+    else:                                                       # a date column: its Monday
+        d = pd.to_datetime(raw[week if isinstance(week, str) else week["column"]], errors="coerce").dt.normalize()
+        week_start = d - pd.to_timedelta(d.dt.dayofweek, unit="D")
+    df = pd.DataFrame({"product_id": code.map(products.set_index(products.sku.astype(str)).product_id),
+                       "week_start": week_start.values,
+                       "display_stores": raw.eval(spec["on_display"], engine="python").fillna(False).astype(int).values,
+                       "mailer_stores": raw.eval(spec["in_mailer"], engine="python").fillna(False).astype(int).values})
+    unmatched = int(df.product_id.isna().sum())
+    weekly = (df.dropna(subset=["product_id", "week_start"])
+              .groupby(["product_id", "week_start"], as_index=False)[["display_stores", "mailer_stores"]].sum())
+    weekly = weekly[(weekly.display_stores + weekly.mailer_stores) > 0]
+    weekly["product_id"] = weekly.product_id.astype(int)
+    weekly["week_start"] = pd.to_datetime(weekly.week_start).dt.date
+    note = {"provided": True, "file": spec["file"], "source_rows": len(raw), "rows_unmatched_product": unmatched,
+            "product_weeks": len(weekly), "products": int(weekly.product_id.nunique()),
+            "weeks": int(weekly.week_start.nunique())}
+    return weekly[PROMO_COLS].reset_index(drop=True), note
+
+
 def validate(t, has_real_cost):
     """The original build's sync checks, with real cost allowed when the dataset has it."""
     s, i, p = t["fact_sales"], t["fact_sales_items"], t["dim_product"]
@@ -386,6 +424,12 @@ def validate(t, has_real_cost):
                                                      s.total_cost, s.total_gross_profit))
     for (table, col), n in VARCHAR.items():
         checks[f"length: {table}.{col} > {n}"] = int((t[table][col].dropna().astype(str).str.len() > n).sum())
+    pr = t.get("fact_promotions_weekly")
+    if pr is not None and len(pr):
+        checks["promotions: duplicate product-week"] = int(pr.duplicated(["product_id", "week_start"]).sum())
+        checks["orphan: promotion -> product"] = int((~pr.product_id.isin(p.product_id)).sum())
+        checks["promotions: negative or empty store counts"] = int(
+            ((pr.display_stores < 0) | (pr.mailer_stores < 0) | (pr.display_stores + pr.mailer_stores <= 0)).sum())
     failed = {k: int(v) for k, v in checks.items() if v}
     print(f"  {len(checks) - len(failed)} of {len(checks)} sync checks passed")
     if failed:
@@ -399,10 +443,14 @@ def compare_with_warehouse(t):
     """Diff the built tables against the warehouse now in PostgreSQL (row order ignored)."""
     keys = {"dim_date": ["date_key"], "dim_location": ["location_id"], "dim_supplier": ["supplier_id"],
             "dim_product": ["product_id"], "dim_customer": ["customer_id"], "fact_sales": ["transaction_id"],
-            "fact_sales_items": ["sales_item_id"]}
+            "fact_sales_items": ["sales_item_id"], "fact_promotions_weekly": ["product_id", "week_start"]}
     all_same = True
     for name in WAREHOUSE_TABLES:
-        new, old = t[name], read_table(name)
+        new = t[name]
+        old = read_table(name) if table_exists(name) else new.iloc[0:0]   # a table added after the last load
+        if name in keys and len(new) == len(old) == 0:
+            print(f"  {name:<18} identical (both empty)")
+            continue
         if name not in keys:
             same = len(new) == len(old) == 0
             print(f"  {name:<18} {'identical' if same else 'DIFFERENT'} ({len(new)} vs {len(old)} rows)")
@@ -418,7 +466,7 @@ def compare_with_warehouse(t):
             b = old.sort_values(keys[name]).reset_index(drop=True)
             for col in new.columns:
                 x, y = a[col], b[col]
-                if col in ("transaction_timestamp", "date_key", "onboarding_date", "transaction_date"):
+                if col in ("transaction_timestamp", "date_key", "onboarding_date", "transaction_date", "week_start"):
                     # compare as instants: to_numeric would read different time units (s vs ns)
                     bad = pd.to_datetime(x).astype("datetime64[ns]") != pd.to_datetime(y).astype("datetime64[ns]")
                     if bad.any():
@@ -471,6 +519,10 @@ def main():
     tables, notes = build_tables(tx, mapping, has_real_cost)
     for k, v in notes.items():
         print(f"  note — {k}: {v}")
+    tables["fact_promotions_weekly"], promo_note = build_promotions(mapping, tables["dim_product"])
+    print("  promotions: " + (f"{promo_note['product_weeks']:,} product-weeks ({promo_note['products']:,} products, "
+                              f"{promo_note['weeks']} weeks) from {promo_note['source_rows']:,} source rows"
+                              if promo_note["provided"] else "none in this dataset"))
     print("Step 4: sync checks")
     n_checks = validate(tables, has_real_cost)
     for name in WAREHOUSE_TABLES:
@@ -490,7 +542,7 @@ def main():
     REPORT.write_text(json.dumps({
         "loaded_at": datetime.now().isoformat(timespec="seconds"), "dataset": report["dataset"],
         "mapping": report["mapping"], "real_cost": has_real_cost, "sync_checks_passed": n_checks,
-        "fields": {f: r["status"] for f, r in fields.items()}, "placeholders": notes,
+        "fields": {f: r["status"] for f, r in fields.items()}, "placeholders": notes, "promotions": promo_note,
         "modules": {m: {"status": r["status"], "reasons": r["reasons"]} for m, r in report["modules"].items()},
         "rows": {n: len(tables[n]) for n in WAREHOUSE_TABLES},
     }, indent=2, default=str), encoding="utf-8")

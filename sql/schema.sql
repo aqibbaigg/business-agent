@@ -183,6 +183,18 @@ CREATE TABLE fact_expenses (
     location_id          INT REFERENCES dim_location(location_id)
 );
 
+-- Optional source: in-store promotions, one row per product and Monday week in which the
+-- product was on display or in the weekly mailer in at least one store. Promotions are
+-- planned ahead, so the demand forecast may use them. Empty when a dataset has none.
+CREATE TABLE fact_promotions_weekly (
+    product_id           INT NOT NULL REFERENCES dim_product(product_id),
+    week_start           DATE NOT NULL,                  -- Monday of the week
+    display_stores       INT NOT NULL CHECK (display_stores >= 0),   -- stores with the product on display
+    mailer_stores        INT NOT NULL CHECK (mailer_stores >= 0),    -- stores with the product in the mailer
+    PRIMARY KEY (product_id, week_start),
+    CHECK (display_stores + mailer_stores > 0)
+);
+
 -- ---------------------------------------------------------------------
 -- INDEXES for common analytical query patterns
 -- ---------------------------------------------------------------------
