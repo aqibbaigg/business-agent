@@ -1,0 +1,96 @@
+# Tata Motors module — source register
+#
+# Every dataset the module uses, what it measures and its limits. FREE SOURCES ONLY (user decision,
+# 2026-10-21): paid sources (SIAM reports, Dataful premium files, Proliance, Statista) are not used.
+# Researched 2026-10-20. Raw files go to data/real_sources/tata_motors/<id>/ with a download log
+# (url, retrieved_at, sha256) so every number can be traced back to its file.
+#
+# Wholesale, registrations/retail and financials measure DIFFERENT things and stay in separate tables.
+
+[scope]
+company = "Tata Motors (India): passenger vehicles incl. EV, and commercial vehicles"
+period = "April 2015 to the latest available month (Indian financial year April-March)"
+split = """In October 2025 Tata Motors split into Tata Motors Passenger Vehicles Ltd (TMPV: passenger
+vehicles, EVs, JLR; formerly Tata Motors Ltd) and Tata Motors Ltd (TMCV: commercial vehicles; formerly
+TML Commercial Vehicles Ltd). The name "Tata Motors Ltd" means the whole company before the split and
+the commercial-vehicle company after it."""
+
+[sources.wholesale_monthly]
+name = "Tata Motors monthly sales releases (dispatches to dealers)"
+measures = "wholesale"
+granularity = "monthly; domestic vs export; passenger (incl. EV) and commercial vehicles by segment"
+coverage = "2015 onward; check 2020-21: Tata moved to quarterly disclosure in mid-2020 (some months may exist only as quarterly totals)"
+url = "NSE corporate announcements, symbols TMPV (all Tata Motors filings since 2015) and TMCV (CV company after the split)"
+company_site = "https://www.tatamotors.com/press-releases/ and https://cv.tatamotors.com/news/ (block automated access: HTTP 403)"
+access = "automatic: NSE robots.txt says 'Allow: /' (BSE has no robots.txt); collect_nse_filings.py"
+checked_2026_10_21 = "2,420 filings indexed; monthly sales releases for 132 of 138 months (Apr 2015-Sep 2026); none filed for Apr, May, Jul 2020 (Apr-May expected in the 'Monthly Sales Q1 FY21' release of 1 Jul 2020); SIAM reports cover Jan 2016, Mar 2016, Nov 2019"
+cost = "free"
+notes = "Later releases can restate earlier months: keep every published value and which one is used."
+
+[sources.siam_quarterly]
+name = "Tata quarterly SIAM report (production, domestic sales, exports), filed with BSE/NSE"
+measures = "production, wholesale"
+granularity = "quarterly; passenger vehicles by SIAM category and model group (Compact: Zest/Bolt/Tiago/Tigor/Altroz; UVC: Nexon/Punch; UV1: Curvv/Sierra; UV2: Safari/Harrier/Sumo); commercial vehicles by model/category"
+coverage = "MONTHLY Apr 2015 - Mar 2020 (Tata's monthly SIAM report, filed with NSE), QUARTERLY from Apr 2020"
+url = "https://nsearchives.nseindia.com/corporate/TATAMOTORSSJS_06042026161158_PVNSEBSESIAM.pdf (example: Jan-Mar 2026)"
+access = "exchange filings (PDF)"
+cost = "free (filed publicly by Tata; SIAM's own reports are paid and not used)"
+notes = "EVs are inside the model groups. Figures 'not independently verified and audited'."
+checked_2026_10_21 = "94 SIAM filings downloaded; monthly reports confirmed model-level (e.g. Dec 2016: Nano; Indica/Zest/Bolt/Tiago; Sumo; Safari; Ace; LPT; Starbus) with production, domestic sales and exports for the month and the same month a year earlier. 5 SIAM and 3 sales-release PDFs (2017-18) are scanned images without text."
+
+[sources.vahan]
+name = "VAHAN public dashboard (Ministry of Road Transport & Highways)"
+measures = "registrations (retail demand proxy)"
+granularity = "monthly; maker x state x fuel x vehicle category/class x EV type"
+coverage = "about 15 years shown on the dashboard"
+url = "https://analytics.parivahan.gov.in/analytics/publicdashboard/vahan"
+old_url = "https://vahan.parivahan.gov.in/vahan4dashboard/ (notice: discontinued after 15 August 2026)"
+access = "manual only: the tabular report (analytics.parivahan.gov.in/analytics/vahanpublicreport) needs a CAPTCHA per report and allows one year per report; the dashboard's internal data links are not used (no robots.txt, hashed requests)"
+cost = "free (government data)"
+maker_names = ["TATA MOTORS PASSENGER VEHICLES LTD", "TATA PASSENGER ELECTRIC MOBILITY LTD", "TATA MOTORS LTD (meaning changes at the October 2025 split)"]
+notes = "Registration happens days to weeks after the sale. Telangana and Lakshadweep are missing or partial for parts of the period (FADA's disclaimer)."
+
+[sources.fada]
+name = "FADA monthly vehicle retail data (press release PDFs)"
+measures = "retail registrations (built from VAHAN; NOT an independent source)"
+granularity = "monthly; maker-wise units and market share per segment (PV, CV, 2W, 3W, tractor)"
+coverage = "maker-wise tables from July 2020; latest September 2026"
+url = "https://fada.in/press-release-list.php"
+access = "NOT automatic: fada.in answers scripts with a 'badbot-detected' page (2026-10-21), so it is not worked around; optional manual download"
+cost = "free"
+notes = "Disclaimer (July 2023 report): data 'collated ... in collaboration with Ministry of Road Transport & Highways' from 1,352 of 1,438 RTOs; 'do not have figures from TS & LD' (Telangana, Lakshadweep)."
+
+[sources.financials]
+name = "Quarterly results and investor presentations"
+measures = "revenue, EBITDA, profit; India PV and CV segments; JLR separately"
+granularity = "quarterly"
+coverage = "pre-split Tata Motors; TMPV and TMCV from Q3 FY26"
+url = "exchange filings (BSE/NSE); investor pages of both companies"
+access = "exchange filings (PDF)"
+cost = "free"
+notes = "Use official filings only: third-party summaries disagree on margins. Prefer India/segment results over consolidated (JLR dominates consolidated)."
+checked_2026_10_21 = "86 files downloaded from NSE (results + investor presentations): TMPV Q4 FY15-Q1 FY27 and TMCV Q2 FY26-Q1 FY27. Not on NSE any more (HTTP 404): Q3 FY16 and Q3 FY17 results; both appear as prior-year comparatives in the Q3 FY17 and Q3 FY18 results. Investor presentations on NSE from 2021."
+
+[sources.model_monthly_secondary]
+name = "Model-wise monthly sales on auto news sites (Auto Punditz, Rushlane)"
+measures = "wholesale by model (as stated by the sites)"
+granularity = "monthly; every Tata model"
+coverage = "Auto Punditz posts from at least 2016"
+url = "https://www.autopunditz.com/post/tata-car-sales-september-2026 (example)"
+access = "web pages"
+cost = "free to read"
+notes = "SECONDARY: the sites do not state their source. Optional, clearly flagged, numbers used for analysis only (tables not republished)."
+
+[sources.drivers]
+name = "Outside drivers for forecasting"
+repo_rate = "RBI DBIE (official; third-party tables disagree on some old values)"
+rainfall = "IMD via data.gov.in (all-India monsoon 1901-2019; sub-division monthly 1901-2017); recent years from mausam.imd.gov.in"
+fuel_prices = "PPAC retail selling price of petrol and diesel (Delhi), by revision date -> monthly average"
+calendar = "festival dates (Navratri/Diwali), policy dates (GST changes, BS6 April 2020, EV subsidy schemes), Tata launch/facelift dates: collected by hand with a source per date"
+cost = "free"
+
+[excluded_paid]
+siam_reports = "INR 2,500-30,000 per report per year; no redistribution; monthly data may not include Tata"
+dataful = "price not confirmed (pricing page did not open); left out under the free-only rule"
+proliance = "commercial, price on request"
+statista = "paid subscription"

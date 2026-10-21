@@ -11,6 +11,8 @@ python-dotenv==1.2.3             # reads .env (database connection)
 pyreadr==0.5.7                   # reads The Complete Journey's .rds / .rda files
 openpyxl==3.1.5                  # Excel uploads in the app
 pyarrow==25.0.1                  # Parquet uploads in the app
+requests==2.34.2                 # Tata Motors module: stock-exchange filings
+pymupdf==1.28.2                  # Tata Motors module: text and tables from the filed PDFs
 
 # models and statistics
 scikit-learn==1.9.1
