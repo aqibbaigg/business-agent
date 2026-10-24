@@ -1,12 +1,23 @@
 """Tata Motors module: competitor release reading (unit tests) and the tata_market schema (db tests)."""
+import sys
+
 import pandas as pd
 import pytest
 
 from conftest import load_module
 
-ec = load_module("tata_motors/extract_competitors.py", "tata_extract_competitors")
-vc = load_module("tata_motors/verify_competitors.py", "tata_verify_competitors")
-ld = load_module("tata_motors/load_db.py", "tata_load_db")
+# the Tata scripts import their own 'common' (tata_motors/common.py), the app has another (app/common.py):
+# give the Tata scripts theirs while they load, then put the app's back
+_app_common = sys.modules.pop("common", None)
+sys.modules["common"] = load_module("tata_motors/common.py", "tata_common")
+try:
+    ec = load_module("tata_motors/extract_competitors.py", "tata_extract_competitors")
+    vc = load_module("tata_motors/verify_competitors.py", "tata_verify_competitors")
+    ld = load_module("tata_motors/load_db.py", "tata_load_db")
+finally:
+    sys.modules.pop("common")
+    if _app_common is not None:
+        sys.modules["common"] = _app_common
 
 
 def test_growth_check_confirms_or_swaps_the_column_order():
@@ -89,7 +100,7 @@ class TestTataMarketSchema:
         assert n == expected
 
     def test_loaded_files_are_the_current_ones(self):
-        from common import sha256
+        sha256 = ld.sha256
         runs = self.sql("SELECT DISTINCT input_file, input_sha256 FROM tata_market.load_runs "
                         "WHERE loaded_at = (SELECT MAX(loaded_at) FROM tata_market.load_runs)")
         for r in runs.itertuples():
