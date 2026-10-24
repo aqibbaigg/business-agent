@@ -60,8 +60,16 @@ KINDS = [
 ]
 # competitors only, checked before KINDS: their releases for businesses outside cars and trucks
 COMPETITOR_KINDS = [
-    ("farm_sales", r"farm equipment|tractor|\bfes\b"),                  # Mahindra tractors
-    ("two_wheeler_sales", r"royal enfield|motorcycle"),                  # Eicher's Royal Enfield
+    # Mahindra often files auto and tractor sales together ('two press releases ... Mahindra Auto Sector
+    # Sells 41,...'): monthly sales (the auto part is used)
+    ("monthly_sales", r"auto sector sells|two press releases"),
+    ("farm_sales", r"farm equipment|tractor|\bfes\b|releasefes"),       # Mahindra tractors
+    ("two_wheeler_sales", r"royal enfield|motorcycle|salesvolumeroyal|emlmonthly"),   # Eicher's Royal Enfield
+    ("production_only", r"production (figures|volume)"),                # Maruti's separate production filing
+    # monthly sales: 'Maruti Suzuki sales in August 2025', 'Mahindra's Auto Sector sells 40,656 units',
+    # 'sales volume for May 2016', 'Monthly Business Updates for the month of August 2025', Eicher's
+    # 'Release of information to SIAM with respect to sale volume of VE Commercial Vehicles'
+    ("monthly_sales", r"monthly business update|\bsales\b|\bsells\b|sale volume|press releases issued by mahindra"),
 ]
 # notices ABOUT results (meeting dates, trading window, calls) are not results
 NOT_RESULTS = r"intimation|trading window|conference call|con\. call|will submit|will on the same day|schedule"
@@ -164,6 +172,15 @@ def reclassify(group="tata"):
         if (r["kind"] == "other" and (r.get("desc") or "").startswith("Outcome of Board Meeting")
                 and day(r) in presentation_days and day(r) not in results_days):
             r["kind"] = "financial_results"
+        # Hyundai titles its monthly sales release just "Press Release" and files it on the 1st; Mahindra's
+        # "Press Release issued by Mahindra & Mahindra Limited" on the 1st is its auto sales (the tractor one
+        # has 'FES' in its file name). Extraction confirms each one holds a sales table.
+        first_days = r["an_dt"][:2] in ("01", "02")
+        text = " ".join(str(r.get(k) or "") for k in ("attchmntText", "attchmntFile")).lower()
+        if group == "competitors" and r["kind"] == "other" and first_days and (
+                (r["symbol"] == "HYUNDAI" and (r.get("desc") or "") == "Press Release")
+                or (r["symbol"] == "M&M" and "press release issued by mahindra" in text and "fes" not in text)):
+            r["kind"] = "monthly_sales"
     save_index(rows, group)
     return rows
 
@@ -189,7 +206,7 @@ def unzip_safely(zip_path, target):
 def download(rows, kind_group="sales", group="tata"):
     s = session(REFERER)
     folder_name = GROUPS[group]["folder"]
-    kinds = DOWNLOAD_KINDS[kind_group]
+    kinds = ("monthly_sales", "sales_release") if group == "competitors" else DOWNLOAD_KINDS[kind_group]
     todo = [r for r in rows if r["kind"] in kinds and (r.get("attchmntFile") or "").startswith("http")]
     print(f"{len(todo)} attachments of kinds {', '.join(kinds)}")
     done = failed = 0
