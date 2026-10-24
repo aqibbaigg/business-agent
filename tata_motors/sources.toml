@@ -2,8 +2,10 @@
 #
 # Every dataset the module uses, what it measures and its limits. FREE SOURCES ONLY (user decision,
 # 2026-10-21): paid sources (SIAM reports, Dataful premium files, Proliance, Statista) are not used.
-# Researched 2026-10-20. Raw files go to data/real_sources/tata_motors/<id>/ with a download log
-# (url, retrieved_at, sha256) so every number can be traced back to its file.
+# Researched 2026-10-20. Raw files go to TATA_RAW_DIR (.env; outside OneDrive)/<source>/ with a download
+# log (url, retrieved_at, sha256) so every number can be traced back to its file.
+# Plan additions chosen by the user (2026-10-24): competitors' monthly filings and VAHAN only; the other
+# suggested extras (leading indicators, Google Trends, launch/price-hike analysis, AI chat) are NOT in scope.
 #
 # Wholesale, registrations/retail and financials measure DIFFERENT things and stay in separate tables.
 
@@ -27,6 +29,18 @@ checked_2026_10_21 = "2,420 filings indexed; monthly sales releases for 132 of 1
 cost = "free"
 notes = "Later releases can restate earlier months: keep every published value and which one is used."
 
+[sources.competitors_monthly]
+name = "Competitors' monthly sales releases (dispatches to dealers), filed with NSE"
+status = "planned (added 2026-10-24); not collected yet"
+purpose = "industry context and wholesale market share: Tata vs peers by segment"
+companies = { MARUTI = "Maruti Suzuki (passenger vehicles)", "M&M" = "Mahindra & Mahindra (passenger and commercial vehicles)", HYUNDAI = "Hyundai Motor India (passenger vehicles; listed October 2024, so NSE filings only from then)", ASHOKLEY = "Ashok Leyland (commercial vehicles)", EICHERMOT = "Eicher Motors (VECV commercial vehicles; its releases also cover Royal Enfield motorcycles, not used)" }
+measures = "wholesale"
+granularity = "monthly; segments as each company reports them (domestic, exports, PV/CV sub-segments)"
+coverage = "to be checked per company when collected (target April 2015 onward)"
+access = "same collector as Tata (collect_nse_filings.py); NSE robots.txt allows automated access"
+cost = "free"
+notes = "Each company defines its segments differently: compare only like with like (e.g. domestic PV totals), and document every mapping. Companies not listed (Kia, Toyota, MG, Honda...) are missing here; VAHAN registrations cover all makers."
+
 [sources.siam_quarterly]
 name = "Tata quarterly SIAM report (production, domestic sales, exports), filed with BSE/NSE"
 measures = "production, wholesale"
@@ -49,6 +63,8 @@ access = "manual only: the tabular report (analytics.parivahan.gov.in/analytics/
 cost = "free (government data)"
 maker_names = ["TATA MOTORS PASSENGER VEHICLES LTD", "TATA PASSENGER ELECTRIC MOBILITY LTD", "TATA MOTORS LTD (meaning changes at the October 2025 split)"]
 notes = "Registration happens days to weeks after the sale. Telangana and Lakshadweep are missing or partial for parts of the period (FADA's disclaimer)."
+purpose = "retail demand and market share (ALL makers, so exports must include every maker, not only Tata); Tata by state and fuel; wholesale vs registrations gap"
+status = "waiting for the user's trial export (CAPTCHA per report)"
 
 [sources.fada]
 name = "FADA monthly vehicle retail data (press release PDFs)"
