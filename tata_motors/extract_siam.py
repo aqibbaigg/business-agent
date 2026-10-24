@@ -31,11 +31,13 @@ from common import RAW_DIR, raw_dir  # noqa: E402
 MONTHS = {m: i for i, m in enumerate(["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV",
                                       "DEC"], start=1)}
 MEASURES = ("production", "domestic_sales", "exports")
-# SIAM category -> segment as Tata reports it (passenger vs commercial). V2 (Magic) is a passenger carrier,
-# which Tata counts in commercial vehicles; V1 (Venture) is a passenger van. To be confirmed in step 3.
+# SIAM category -> segment as Tata reports it (passenger vs commercial). V1 (Venture, later Magic Express)
+# and V2 (Magic) are vans / passenger carriers that Tata counts in COMMERCIAL vehicles: checked against the
+# prose releases, whose PV is lower and CV higher than SIAM-with-V1-as-PV by exactly the V1 row (e.g. 2016-07
+# to 2016-11 by 12-31 units; April 2019 by 523 = V1 domestic sales that month).
 SEGMENT = {"Micro": "PV", "Mini": "PV", "Compact": "PV", "Super Compact": "PV", "Mid-Size": "PV",
            "Executive": "PV", "Premium": "PV", "Luxury": "PV", "UV1": "PV", "UV2": "PV", "UV3": "PV",
-           "UVC": "PV", "V1": "PV", "V2": "CV"}
+           "UVC": "PV", "V1": "CV", "V2": "CV"}
 PV_CATEGORIES = ["Super Compact", "Mid-Size", "Executive", "Premium", "Luxury", "Compact", "Micro", "Mini",
                  "UVC", "UV1", "UV2", "UV3", "V1", "V2"]
 OUT_FIELDS = ["period_type", "period", "period_start", "year_role", "column_label", "category", "category_raw",
@@ -46,7 +48,14 @@ SKIPPED = []                                                    # rows that coul
 PERIOD_LABEL = r"[A-Z]{3,9}\.?(?:\s*[-–]\s*[A-Z]{3,9}\.?)?\s*\d{4}"      # 'DEC 2016', 'JULY - SEPT 2020'
 
 
-def segment_of(category):
+V1_CV_FROM = "2016-07"   # Tata counted V1 (Venture) as PV up to June 2016 and as CV from July 2016: the
+                         # prose releases match SIAM to the unit under this rule (and are off by the V1 row
+                         # otherwise: 2015-03 to 2016-06 by 27-80 units the other way)
+
+
+def segment_of(category, period=None):
+    if category == "V1" and period and re.fullmatch(r"\d{4}-\d{2}", period) and period < V1_CV_FROM:
+        return "PV"
     if category in SEGMENT:
         return SEGMENT[category]
     if category == "TATA-JLR":                       # Jaguar Land Rover row (2016): not Tata's own PV or CV
@@ -203,7 +212,7 @@ def read_report(path):
             for k, (measure, role) in enumerate((m, y) for m in MEASURES for y in ("prior_year", "current")):
                 out.append({"period_type": ptype, "period": period, "period_start": start, "year_role": role,
                             "column_label": labels[k], "category": category, "category_raw": raw,
-                            "segment": segment_of(category), "models": models, "measure": measure,
+                            "segment": segment_of(category, period), "models": models, "measure": measure,
                             "value": values[k], "source_file": str(Path(path).relative_to(RAW_DIR)), "page": pno})
         quality = "ocr_noise" if ocr or skipped else "clean"
         for r in out:
@@ -235,7 +244,7 @@ def repair_by_models(rows):
         match = difflib.get_close_matches(key, [k for k in known if len(k) >= 6], n=1, cutoff=0.8)
         if match:
             fixed[r["category_raw"]] = known[match[0]]
-            r["category"], r["segment"] = known[match[0]], segment_of(known[match[0]])
+            r["category"], r["segment"] = known[match[0]], segment_of(known[match[0]], r["period"])
     return fixed
 
 
