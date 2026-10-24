@@ -51,6 +51,7 @@ SEGMENTS = [
     (r"^(total )?pv domest", "pv_domestic"),     # also the typo 'PV Domestci' (2025-26)
     (r"^pv ib$|^pv exports?$", "pv_exports"),
     (r"^(total pv|pv total) \(incl(udes|\.)? ev\)$", "pv_total"),
+    (r"^pv total$", "pv_total"),                 # 2026: 'PV Total' with '(includes EV)' on the next line
     (r"^total pv$", "pv_total_as_printed"),      # 2020-21: printed under 'Domestic - Passenger Vehicles'
     (r"^ev\s*\(?\s*ib\s*\+\s*dom", "ev_total"),
     # after the split each company's release opens with its own summary: Domestic Sales / International
@@ -189,8 +190,8 @@ def read_release(path, symbol, filed_at):
         for table in page.find_tables().tables:
             rows = [[clean(c) for c in r] for r in table.extract()]
             head = next((i for i, r in enumerate(rows)
-                         if any(c.lower() in ("category", "business units/segments", "segment", "segments")
-                                for c in r)), None)
+                         if any(c.lower() in ("category", "business units/segments", "business units", "segment",
+                                              "segments") for c in r)), None)
             if head is None:
                 continue
             first_data = next((i for i, r in enumerate(rows[head + 1:], start=head + 1) if is_data_row(r)), len(rows))
