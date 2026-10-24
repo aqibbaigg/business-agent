@@ -31,12 +31,13 @@ notes = "Later releases can restate earlier months: keep every published value a
 
 [sources.competitors_monthly]
 name = "Competitors' monthly sales releases (dispatches to dealers), filed with NSE"
-status = "planned (added 2026-10-24); not collected yet"
+status = "collected and extracted 2026-10-24: extract_competitors.py -> verify_competitors.py (competitor_monthly.csv)"
 purpose = "industry context and wholesale market share: Tata vs peers by segment"
 companies = { MARUTI = "Maruti Suzuki (passenger vehicles)", "M&M" = "Mahindra & Mahindra (passenger and commercial vehicles)", HYUNDAI = "Hyundai Motor India (passenger vehicles; listed October 2024, so NSE filings only from then)", ASHOKLEY = "Ashok Leyland (commercial vehicles)", EICHERMOT = "Eicher Motors (VECV commercial vehicles; its releases also cover Royal Enfield motorcycles, not used)" }
 measures = "wholesale"
 granularity = "monthly; segments as each company reports them (domestic, exports, PV/CV sub-segments)"
-coverage = "to be checked per company when collected (target April 2015 onward)"
+coverage = "723 files: 458 read, 139 scanned without text (Ashok Leyland 2015 - mid-2019, Maruti and M&M mostly 2015-2017), 26 M&M production reports not used. Readable months: Maruti 2017+, M&M 2015+ with 2015-2017 gaps, Ashok Leyland mid-2019+, VECV 2015+, Hyundai Oct 2024+ (listing date)"
+checked_2026_10_24 = "each month read from its own release and from the next year's 'same month last year' column; the printed growth % confirms the column order (1,101 rows ok, 0 bad). Conflicts are restatements (Ashok Leyland ~1%, M&M PV 2016-17 ~0.6%) and M&M moving products between its LCV rows in 2023-24 (its total CV agrees). M&M stopped printing 'LCV > 3.5T + MHCV' in August 2025."
 access = "same collector as Tata (collect_nse_filings.py); NSE robots.txt allows automated access"
 cost = "free"
 notes = "Each company defines its segments differently: compare only like with like (e.g. domestic PV totals), and document every mapping. Companies not listed (Kia, Toyota, MG, Honda...) are missing here; VAHAN registrations cover all makers."
