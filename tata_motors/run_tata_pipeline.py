@@ -1,5 +1,6 @@
 """
-Tata Motors module — one command for steps 2-4: extract every downloaded filing, verify, load the database.
+Tata Motors module — one command for steps 2-5: extract every downloaded filing, verify, load the database,
+analyse.
 
     python tata_motors/run_tata_pipeline.py            (from business_agent; stops at the first failing step)
 
@@ -25,6 +26,7 @@ STEPS = [  # (script, reads downloaded files)
     ("verify_tata.py", False),
     ("verify_competitors.py", False),
     ("load_db.py", False),
+    ("analysis.py", False),
 ]
 
 

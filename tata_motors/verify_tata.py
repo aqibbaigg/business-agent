@@ -99,6 +99,54 @@ def agree(a, b):
     return abs(a - b) <= max(2, 0.005 * max(abs(a), abs(b)))
 
 
+QUARTER_SEGMENTS = {"pv_total_as_printed": "pv_domestic", "pv_domestic": "pv_domestic", "cv_domestic": "cv_domestic",
+                    "total_domestic": "total_domestic"}
+COUNTED = ("verified", "single", "conflict", "derived")
+
+
+def printed_quarters():
+    """{(quarter, measure): value} from the releases' quarter columns (2019 onward): this year's column of the
+    latest filing, else the 'same quarter last year' column of the next year's release."""
+    d = pd.read_csv(RAW_DIR / "extracted" / "wholesale_releases.csv")
+    d = d[(d.period_type == "quarter") & d.segment.isin(QUARTER_SEGMENTS) & (d.year_role != "other")]
+    d = d.assign(measure=d.segment.map(QUARTER_SEGMENTS), rank=(d.year_role != "current").astype(int))
+    d = d.sort_values(["rank", "filed_at"], ascending=[True, False])
+    return {(q, m): v for (q, m), v in d.groupby(["period", "measure"]).value.first().items()}
+
+
+def quarter_months(quarter):
+    fy, n = int(quarter[2:4]) + 2000, int(quarter[-1])
+    start = pd.Period(f"{fy - 1}-04", "M") + 3 * (n - 1)
+    return [str(start + k) for k in range(3)]
+
+
+def fill_from_quarters(t):
+    """A month that is empty or incomplete, in a quarter whose total is printed and whose other two months
+    are complete readings, = the quarter's total - the other two (e.g. April 2020, printed 'NA' in the April
+    2021 release: Q1 FY21 PV 14,571 - May 3,152 - June 11,419 = 0). Prints how many quarters add up."""
+    quarters = printed_quarters()
+    agree_n = checked = 0
+    for (quarter, measure), printed in quarters.items():
+        months = quarter_months(quarter)
+        rows = t[(t.measure == measure) & t.month.isin(months)].set_index("month")
+        if len(rows) != 3:
+            continue
+        good = rows.status.isin(COUNTED) & rows.value.notna()
+        if good.all():
+            checked += 1
+            agree_n += agree(rows.value.sum(), printed)
+        elif (~good).sum() == 1:
+            month = rows.index[~good][0]
+            others = rows[good]
+            value = printed - others.value.sum()
+            if value >= 0:
+                parts = " - ".join(f"{m} {v:g}" for m, v in others.value.items())
+                sel = (t.month == month) & (t.measure == measure)
+                t.loc[sel, ["value", "source", "status", "readings"]] = [
+                    value, "derived", "derived", f"quarter {quarter} printed {printed:g} - {parts}"]
+    print(f"Printed quarter totals: {agree_n} of {checked} quarters add up from their months (within 0.5%)")
+
+
 def main():
     r = pd.concat([release_readings(), siam_readings(), prose_readings()], ignore_index=True)
     r = r[(r.period >= FIRST) & (r.period <= LAST)]
@@ -129,6 +177,7 @@ def main():
     months = pd.period_range(FIRST, LAST, freq="M").strftime("%Y-%m")
     full = pd.MultiIndex.from_product([months, MEASURES], names=["month", "measure"]).to_frame(index=False)
     t = full.merge(t, on=["month", "measure"], how="left")
+    fill_from_quarters(t)
     # derived: after the split there is no combined total (total = PV + CV); a lost PV row is total - CV.
     # An incomplete SIAM total (a row unreadable) is replaced by PV + CV when both come from complete readings
     w = t.pivot(index="month", columns="measure", values="value")

@@ -1,0 +1,164 @@
+"""
+Tata Motors module — step 5: analysis tables, computed from the tata_market schema only.
+
+Rules for every number:
+  * a month counts only when its value was read completely: status verified / single / conflict (the kept
+    value) / derived; 'incomplete' (a SIAM row unreadable, value too low) and empty months are left out
+  * a financial year (April-March) total is given only when all 12 months count ('complete'); otherwise
+    the months it has are listed
+  * market share is wholesale (dispatches to dealers) AMONG THE TRACKED MAKERS, not the whole market
+    (Kia, Toyota, MG, Honda, Skoda-VW... are not in our filings: VAHAN will cover them), and only in months
+    where every maker of the set has a value
+  * COVID months (March 2020 - June 2021) are kept in the series but left out of the seasonality estimate
+
+Tables written to tata_market (rebuilt each run, after load_db.py):
+  analysis_fy_summary          Tata per FY and measure: total, months counted, growth vs the previous FY
+  analysis_seasonality         Tata PV / CV: each calendar month vs its 12-month centred average
+  analysis_market_share        monthly and FY share per peer set (PV, PV incl. Hyundai, CV)
+  analysis_revenue_per_vehicle quarterly PV / CV revenue (results, else presentation) per vehicle sold
+"""
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import numpy as np  # noqa: E402
+import pandas as pd  # noqa: E402
+
+import common  # noqa: E402,F401  (business_agent on sys.path, .env loaded)
+from db import get_engine, read_sql  # noqa: E402
+
+SCHEMA = "tata_market"
+COUNTS = ("verified", "single", "conflict", "derived")
+COVID = ("2020-03-01", "2021-06-01")
+# peer sets for market share: {name: (measure per symbol, first month the set is complete)}
+PEER_SETS = {
+    "pv_tata_maruti_mm": {"TATA": "pv_domestic", "MARUTI": "pv_domestic", "M&M": "pv_domestic"},
+    "pv_incl_hyundai": {"TATA": "pv_domestic", "MARUTI": "pv_domestic", "M&M": "pv_domestic",
+                        "HYUNDAI": "pv_domestic"},
+    "cv_tata_al_vecv_mm": {"TATA": "cv_domestic", "ASHOKLEY": "cv_domestic", "EICHERMOT": "cv_domestic",
+                           "M&M": "cv_domestic"},
+    "cv_tata_al_vecv": {"TATA": "cv_domestic", "ASHOKLEY": "cv_domestic", "EICHERMOT": "cv_domestic"},
+}
+
+
+def fy_of(month):
+    """FY label of a month: April 2025 - March 2026 = FY26."""
+    m = pd.Timestamp(month)
+    return f"FY{(m.year + (m.month >= 4)) % 100:02d}"
+
+
+def monthly():
+    w = read_sql(f"SELECT symbol, month, measure, units, status FROM {SCHEMA}.wholesale_monthly",
+                 parse_dates=["month"])
+    w["counts"] = w.status.isin(COUNTS) & w.units.notna()
+    w["fy"] = w.month.map(fy_of)
+    return w
+
+
+def fy_summary(w):
+    t = w[w.symbol == "TATA"]
+    rows = []
+    for (measure, fy), g in t.groupby(["measure", "fy"]):
+        ok = g[g.counts]
+        if ok.empty:
+            continue
+        rows.append({"measure": measure, "fy": fy, "months_counted": len(ok), "complete": len(ok) == 12,
+                     "units": int(ok.units.sum()) if len(ok) == 12 else None,
+                     "units_in_counted_months": int(ok.units.sum())})
+    s = pd.DataFrame(rows).sort_values(["measure", "fy"])
+    prev = s.groupby("measure").units.shift()
+    s["growth_pct"] = np.where(s.units.notna() & prev.notna() & (prev > 0), (s.units / prev - 1) * 100, np.nan)
+    return s
+
+
+def seasonality(w):
+    rows = []
+    for measure in ("pv_domestic", "cv_domestic"):
+        s = w[(w.symbol == "TATA") & (w.measure == measure)].set_index("month").sort_index()
+        v = s.units.where(s.counts).astype(float)
+        # centred 12-month average (2x12 moving average, the classic trend for monthly data)
+        trend = v.rolling(12, center=True, min_periods=12).mean().rolling(2, min_periods=2).mean().shift(-1)
+        ratio = (v / trend).rename("ratio").to_frame()
+        ratio = ratio[~ratio.index.to_series().between(*COVID)].dropna()
+        ratio["calendar_month"] = ratio.index.month
+        g = ratio.groupby("calendar_month").ratio
+        for cm, r in g:
+            rows.append({"measure": measure, "calendar_month": cm, "month_name": pd.Timestamp(2000, cm, 1).strftime("%b"),
+                         "index": r.mean(), "low": r.quantile(0.25), "high": r.quantile(0.75), "years": len(r)})
+    out = pd.DataFrame(rows)
+    out["index"] = out["index"] / out.groupby("measure")["index"].transform("mean")   # average month = 1.00
+    return out
+
+
+def market_share(w):
+    rows = []
+    for name, members in PEER_SETS.items():
+        parts = []
+        for symbol, measure in members.items():
+            s = w[(w.symbol == symbol) & (w.measure == measure) & w.counts][["month", "units"]]
+            parts.append(s.set_index("month").units.rename(symbol))
+        m = pd.concat(parts, axis=1, sort=True).dropna()         # months where every member has a value
+        total = m.sum(axis=1)
+        for month, r in m[total > 0].iterrows():              # April 2020: nobody sold anything (no share)
+            for symbol in members:
+                rows.append({"peer_set": name, "period_type": "month", "period": month.strftime("%Y-%m"),
+                             "symbol": symbol, "units": int(r[symbol]), "set_units": int(total[month]),
+                             "share_pct": 100 * r[symbol] / total[month]})
+        m["fy"] = m.index.map(fy_of)
+        for fy, g in m.groupby("fy"):
+            if len(g) < 12:
+                continue                                       # FY share only from full years
+            tot = g.drop(columns="fy").sum()
+            for symbol in members:
+                rows.append({"peer_set": name, "period_type": "fy", "period": fy, "symbol": symbol,
+                             "units": int(tot[symbol]), "set_units": int(tot.sum()),
+                             "share_pct": 100 * tot[symbol] / tot.sum()})
+    return pd.DataFrame(rows)
+
+
+def quarter_months(quarter):
+    """FY26-Q1 -> April, May, June 2025."""
+    fy, q = int(quarter[2:4]) + 2000, int(quarter[-1])
+    start = pd.Timestamp(fy - 1, 4, 1) + pd.DateOffset(months=3 * (q - 1))
+    return [start + pd.DateOffset(months=k) for k in range(3)]
+
+
+def revenue_per_vehicle(w):
+    res = read_sql(f"SELECT quarter, segment AS business, value_crore FROM {SCHEMA}.financials_results "
+                   "WHERE section = 'revenue' AND segment IN ('pv', 'cv')").assign(revenue_source="results")
+    pres = read_sql(f"SELECT quarter, business, value_crore FROM {SCHEMA}.financials_presentation "
+                    "WHERE measure = 'revenue' AND business IN ('pv', 'cv')").assign(revenue_source="presentation")
+    rev = pd.concat([res, pres]).drop_duplicates(["quarter", "business"], keep="first")   # results first
+    t = w[w.symbol == "TATA"].set_index(["measure", "month"])
+    rows = []
+    for x in rev.itertuples():
+        months = quarter_months(x.quarter)
+        dom = [t.loc[(f"{x.business}_domestic", m)] if (f"{x.business}_domestic", m) in t.index else None
+               for m in months]
+        exp = [t.loc[(f"{x.business}_exports", m)] if (f"{x.business}_exports", m) in t.index else None
+               for m in months]
+        if any(d is None or not d.counts for d in dom):
+            continue                                           # every month of domestic sales must count
+        exports_known = all(e is not None and e.counts for e in exp)
+        units = sum(int(d.units) for d in dom) + (sum(int(e.units) for e in exp) if exports_known else 0)
+        rows.append({"quarter": x.quarter, "business": x.business, "revenue_crore": x.value_crore,
+                     "revenue_source": x.revenue_source, "units": units,
+                     "units_basis": "domestic + exports" if exports_known else "domestic only",
+                     "revenue_per_vehicle_lakh": x.value_crore * 100 / units})
+    return pd.DataFrame(rows).sort_values(["business", "quarter"])
+
+
+def main():
+    w = monthly()
+    out = {"analysis_fy_summary": fy_summary(w), "analysis_seasonality": seasonality(w),
+           "analysis_market_share": market_share(w), "analysis_revenue_per_vehicle": revenue_per_vehicle(w)}
+    with get_engine().begin() as conn:
+        for name, df in out.items():
+            df.to_sql(name, conn, schema=SCHEMA, if_exists="replace", index=False, method="multi", chunksize=2000)
+    for name, df in out.items():
+        print(f"  {SCHEMA}.{name}: {len(df):,} rows")
+
+
+if __name__ == "__main__":
+    main()

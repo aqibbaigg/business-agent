@@ -112,6 +112,23 @@ class TestTataMarketSchema:
         assert t.units["total_domestic"] == t.units["pv_domestic"] + t.units["cv_domestic"] == 64598
         assert t.status["total_domestic"] == "derived"
 
+    def test_months_add_up_to_the_printed_financial_year(self):
+        # FY21 (April 2020 - March 2021): Tata printed PV 2,22,025; April 2020 ('NA' in the April 2021 release,
+        # lockdown) comes from the printed Q1 FY21 total minus May and June
+        fy21 = self.sql("SELECT SUM(units) AS u FROM tata_market.wholesale_monthly WHERE symbol = 'TATA' "
+                        "AND measure = 'pv_domestic' AND month BETWEEN '2020-04-01' AND '2021-03-01'").u.iloc[0]
+        assert fy21 == 222025
+
+    def test_analysis_tables_are_consistent(self):
+        share = self.sql("SELECT peer_set, period, SUM(share_pct) AS s FROM tata_market.analysis_market_share "
+                         "GROUP BY 1, 2")
+        assert share.s.sub(100).abs().max() < 1e-6
+        season = self.sql("SELECT measure, AVG(index) AS a, COUNT(*) AS n FROM tata_market.analysis_seasonality "
+                          "GROUP BY 1")
+        assert (season.n == 12).all() and season.a.sub(1).abs().max() < 1e-9
+        fy = self.sql("SELECT * FROM tata_market.analysis_fy_summary WHERE complete")
+        assert (fy.months_counted == 12).all() and (fy.units == fy.units_in_counted_months).all()
+
     def test_tata_series_is_nearly_complete(self):
         s = self.sql("SELECT measure, status, COUNT(*) AS n FROM tata_market.wholesale_monthly "
                      "WHERE symbol = 'TATA' AND measure IN ('pv_domestic', 'cv_domestic') GROUP BY 1, 2")

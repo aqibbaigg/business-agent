@@ -137,6 +137,21 @@ def numbers_of(cells):
     return out
 
 
+def values_with_gaps(cells):
+    """Like numbers_of, but a cell printed 'NA' / 'N.A.' / '-' keeps its column (None): April 2021 printed
+    'April 2021 | March 2021 | April 2020' with 'NA' under April 2020 (lockdown, nothing sold)."""
+    out = []
+    for c in cells:
+        if clean(c).upper().strip(".") in ("NA", "N.A", "N/A", "-"):
+            out.append(None)
+            continue
+        nums = numbers_of([c])
+        if nums is None:
+            return None
+        out.extend(nums)
+    return out
+
+
 def is_header_row(cells):
     """A second header line ('February 2023 | February 2022'): month names with years only."""
     text = " ".join(clean(c) for c in cells).lower()
@@ -227,16 +242,21 @@ def read_release(path, symbol, filed_at):
                 common = {"data_month": month, "segment": segment, "label": label, "label_inferred": inferred,
                           "company": company_of(symbol, month), "symbol": symbol, "filed_at": filed_at,
                           "source_file": str(Path(path).relative_to(RAW_DIR)), "page": pno}
+                gapped = values_with_gaps(r)
+                if len(periods) != len(values) and gapped is not None and len(periods) == len(gapped):
+                    values = gapped                    # an 'NA' column: keep every value in its own column
                 if len(periods) == len(values):
                     # the header names each column exactly (e.g. Oct'20 | Sep'20 | Oct'19, or June 22 | June 21 |
                     # May 22 | Q1 FY23 | Q1 FY22 | Q4 FY22): always preferred over the this-year / last-year pairs
                     for (ptype, period), v in zip(periods, values):
+                        if v is None:
+                            continue
                         role = ("current" if period in (month, quarter, fy) else
                                 "prior_year" if period in (shift_year(month, -1), shift_year(quarter, -1),
                                                            shift_year(fy, -1)) else "other")
                         out.append({**common, "period_type": ptype, "period": period, "year_role": role, "value": v})
                     continue
-                if len(values) != 2 * len(blocks) or re.search(r"m-o-m|q-o-q|previous", header.lower()):
+                if len(values) != 2 * len(blocks) or re.search(r"m-[o0]-m|q-[o0]-q|previous", header.lower()):
                     # pairs are only safe when the header has no previous-month / previous-quarter columns
                     unmapped.add(f"{label}: {len(values)} numbers for {'/'.join(blocks)}")
                     continue
