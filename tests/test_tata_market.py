@@ -1,0 +1,114 @@
+"""Tata Motors module: competitor release reading (unit tests) and the tata_market schema (db tests)."""
+import pandas as pd
+import pytest
+
+from conftest import load_module
+
+ec = load_module("tata_motors/extract_competitors.py", "tata_extract_competitors")
+vc = load_module("tata_motors/verify_competitors.py", "tata_verify_competitors")
+ld = load_module("tata_motors/load_db.py", "tata_load_db")
+
+
+def test_growth_check_confirms_or_swaps_the_column_order():
+    assert ec.check_growth(110, 100, "10%") == "ok"
+    assert ec.check_growth(100, 110, "10%") == "swapped"         # last year printed first
+    assert ec.check_growth(4410, 5112, "-13.7") == "ok"          # VECV prints growth without '%'
+    assert ec.check_growth(90, 100, "(10%)") == "ok"             # Ashok Leyland: (x%) = decline
+    assert ec.check_growth(110, 100, "50%") == "bad"
+    assert ec.check_growth(7961, 0, "-") == "none"               # April 2020: nothing sold, no growth
+
+
+def test_rows_follow_the_label_and_swap_when_the_growth_says_so():
+    assert ec.rows_in("Total Domestic 4,410 5,112 -13.7% 32,891", r"Total Domestic") == \
+        [(4410, 5112, "ok", "Total Domestic")]
+    assert ec.rows_in("Total Exports 100 200 100%", r"Total Exports")[0][:2] == (200, 100)
+    assert ec.rows_in("Total Domestic Passenger Vehicle Sales 135,879 - 131,385",
+                      r"Total Domestic Passenger Vehicle Sales")[0][:2] == (135879, 0)
+    assert ec.rows_in("Passenger Vehicles Sales Summary (Domestic)", r"Passenger Vehicles") == []
+
+
+def test_ashok_leyland_exports_are_total_minus_domestic():
+    text = ("DOMESTIC Total M&HCV 7,977 7,406 8% LCV 6,265 5,103 23% Total Vehicles 14,242 12,509 14% "
+            "DOMESTIC + EXPORTS Total M&HCV 8,302 7,960 4% LCV 6,344 5,461 16% Total Vehicles 14,646 13,421 9%")
+    got = ec.read_tables_text("ASHOKLEY", text)
+    assert got["cv_domestic"][:2] == (14242, 12509)
+    assert got["total"][:2] == (14646, 13421)
+    assert got["exports"][:2] == (404, 912)
+
+
+def test_mahindra_cv_needs_its_mhcv_row_but_lcv_continues():
+    lcv = "LCV < 2T 3386 3444 -2% LCV 2 T – 3.5 T 23342 19252 21% "
+    with_mhcv = ec.read_tables_text("M&M", lcv + "LCV > 3.5T + MHCV 949 646 47% Total Exports 2423 2912 -17%")
+    assert with_mhcv["cv_domestic"][:2] == (3386 + 23342 + 949, 3444 + 19252 + 646)
+    assert with_mhcv["cv_lcv_domestic"][:2] == (26728, 22696)
+    without = ec.read_tables_text("M&M", lcv + "Total Exports 4320 3020 43%")
+    assert "cv_domestic" not in without and without["cv_lcv_domestic"][0] == 26728
+
+
+def test_hyundai_takes_the_month_not_the_year_or_a_model():
+    text = ("▪ Exports of 1,63,386 units in FY 24-25 ▪ Registers domestic sales of 5,98,666 units in FY 24-25 "
+            "▪ VENUE achieved its highest-ever monthly domestic sales of 12,420 units "
+            "▪ HMIL achieved total monthly sales of 60,924 units (domestic: 44,024 units + exports: 16,900 units)")
+    got = ec.read_hyundai(text)
+    assert (got["pv_domestic"][0], got["exports"][0], got["total"][0]) == (44024, 16900, 60924)
+    assert got["total"][2] == "adds up"
+
+
+def test_report_month_prefers_what_the_document_names():
+    assert ec.report_month("sales figures for August 2023", "01-Sep-2023 10:00:00") == ("2023-08", "text")
+    assert ec.report_month("no month here", "01-Sep-2023 10:00:00") == ("2023-08", "filing date")
+    # filed on the 20th, about the previous month: the text decides
+    assert ec.report_month("Sales Summary August 2023 ... August 2023", "20-Sep-2023 10:00:00")[0] == "2023-08"
+
+
+def test_prior_year_readings_move_back_one_year():
+    assert vc.shift("2024-03", -1) == "2023-03"
+
+
+def test_every_loaded_measure_has_a_definition():
+    if not (ld.EXTRACTED / "competitor_monthly.csv").exists():
+        pytest.skip("Tata files not extracted on this machine")
+    w = ld.wholesale()                                     # raises on an undefined measure
+    assert not w.duplicated(["symbol", "month", "measure"]).any()
+
+
+@pytest.mark.db
+class TestTataMarketSchema:
+    @staticmethod
+    def sql(query):
+        from db import read_sql
+        return read_sql(query)
+
+    def test_tables_match_the_verified_files(self):
+        rows = self.sql("SELECT table_name, rows FROM tata_market.load_runs "
+                        "WHERE loaded_at = (SELECT MAX(loaded_at) FROM tata_market.load_runs)")
+        expected = len(pd.read_csv(ld.EXTRACTED / "tata_monthly.csv")) + \
+            len(pd.read_csv(ld.EXTRACTED / "competitor_monthly.csv"))
+        assert rows[rows.table_name == "wholesale_monthly"].rows.iloc[0] == expected
+        n = self.sql("SELECT COUNT(*) AS n FROM tata_market.wholesale_monthly").n.iloc[0]
+        assert n == expected
+
+    def test_loaded_files_are_the_current_ones(self):
+        from common import sha256
+        runs = self.sql("SELECT DISTINCT input_file, input_sha256 FROM tata_market.load_runs "
+                        "WHERE loaded_at = (SELECT MAX(loaded_at) FROM tata_market.load_runs)")
+        for r in runs.itertuples():
+            assert sha256(ld.EXTRACTED / r.input_file) == r.input_sha256, f"{r.input_file} changed since the load"
+
+    def test_september_2018_total_is_pv_plus_cv(self):
+        t = self.sql("SELECT measure, units, status FROM tata_market.wholesale_monthly "
+                     "WHERE symbol = 'TATA' AND month = '2018-09-01'").set_index("measure")
+        assert t.units["total_domestic"] == t.units["pv_domestic"] + t.units["cv_domestic"] == 64598
+        assert t.status["total_domestic"] == "derived"
+
+    def test_tata_series_is_nearly_complete(self):
+        s = self.sql("SELECT measure, status, COUNT(*) AS n FROM tata_market.wholesale_monthly "
+                     "WHERE symbol = 'TATA' AND measure IN ('pv_domestic', 'cv_domestic') GROUP BY 1, 2")
+        empty = s[s.status == "missing"].n.sum()
+        assert empty <= 2                                   # January 2017 only (both measures)
+
+    def test_passenger_vehicle_shares_are_plausible(self):
+        pv = self.sql("SELECT symbol, units FROM tata_market.wholesale_monthly "
+                      "WHERE measure = 'pv_domestic' AND month = '2025-09-01'").set_index("symbol").units
+        share = pv / pv.sum()
+        assert share["MARUTI"] > share["TATA"] > 0.1        # Maruti leads; Tata a clear second tier

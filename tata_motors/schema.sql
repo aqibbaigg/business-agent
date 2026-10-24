@@ -1,0 +1,95 @@
+-- Tata Motors module — database schema "tata_market" (separate from the grocery agent's schemas).
+-- Fully rebuilt by tata_motors/load_db.py from the verified files in TATA_RAW_DIR/extracted/; the
+-- downloaded filings (with sha256 in the download logs) stay the system of record.
+-- Units: vehicles (wholesale = dispatches to dealers); money in INR crore.
+
+DROP SCHEMA IF EXISTS tata_market CASCADE;
+CREATE SCHEMA tata_market;
+
+CREATE TABLE tata_market.companies (
+    symbol       TEXT PRIMARY KEY,                -- TATA = Tata Motors (TMPV + TMCV after the Oct 2025 split)
+    company      TEXT NOT NULL,
+    vehicles     TEXT NOT NULL,                   -- what the company sells, in its own segments
+    listed_from  DATE,                            -- first month its filings can exist on NSE
+    note         TEXT
+);
+
+CREATE TABLE tata_market.measures (
+    symbol      TEXT NOT NULL REFERENCES tata_market.companies (symbol),
+    measure     TEXT NOT NULL,
+    definition  TEXT NOT NULL,                    -- the printed rows it comes from
+    PRIMARY KEY (symbol, measure)
+);
+
+CREATE TABLE tata_market.wholesale_monthly (
+    symbol    TEXT NOT NULL,
+    month     DATE NOT NULL CHECK (EXTRACT(DAY FROM month) = 1),
+    measure   TEXT NOT NULL,
+    units     INTEGER CHECK (units >= 0),
+    status    TEXT NOT NULL CHECK (status IN ('verified', 'single', 'conflict', 'derived', 'incomplete',
+                                              'missing', 'not reported', 'not listed')),
+    source    TEXT,                               -- the reading kept: release, release_ly, siam, prose, derived
+    readings  TEXT,                               -- every reading of that month, e.g. 'release=1787; release_ly=1734'
+    note      TEXT,
+    PRIMARY KEY (symbol, month, measure),
+    FOREIGN KEY (symbol, measure) REFERENCES tata_market.measures (symbol, measure),
+    -- a value exactly when the month was read; 'incomplete' = a SIAM row unreadable (value too low)
+    CHECK ((units IS NULL) = (status IN ('missing', 'not reported', 'not listed')))
+);
+
+CREATE TABLE tata_market.siam_model_groups (      -- Tata's own SIAM reports: monthly Apr 2015 - Mar 2020, quarterly after
+    period_type   TEXT NOT NULL CHECK (period_type IN ('month', 'quarter')),
+    period        TEXT NOT NULL,                  -- 2019-05 or FY21-Q1
+    period_start  DATE NOT NULL,
+    year_role     TEXT NOT NULL CHECK (year_role IN ('current', 'prior_year')),
+    segment       TEXT,                           -- PV / CV (V1 moved from PV to CV in July 2016)
+    category      TEXT NOT NULL,                  -- SIAM category, e.g. N1, M3-D3, UV2
+    models        TEXT NOT NULL DEFAULT '',
+    measure       TEXT NOT NULL CHECK (measure IN ('production', 'domestic_sales', 'exports')),
+    units         INTEGER NOT NULL CHECK (units >= 0),
+    text_quality  TEXT,                           -- clean / ocr_noise
+    source_file   TEXT NOT NULL,
+    PRIMARY KEY (period_type, period, year_role, category, models, measure)
+);
+
+CREATE TABLE tata_market.financials_results (     -- quarterly results: segment table, triangulated
+    symbol             TEXT NOT NULL,
+    quarter            TEXT NOT NULL,             -- FY26-Q1 = April-June 2025
+    section            TEXT NOT NULL CHECK (section IN ('revenue', 'results')),
+    segment            TEXT NOT NULL,
+    value_crore        NUMERIC NOT NULL,
+    readings_agreeing  INTEGER NOT NULL CHECK (readings_agreeing >= 2),
+    PRIMARY KEY (symbol, quarter, section, segment)
+);
+
+CREATE TABLE tata_market.financials_presentation (   -- investor presentations, 'Group Financials' slide
+    quarter        TEXT NOT NULL,
+    business       TEXT NOT NULL CHECK (business IN ('jlr', 'cv', 'pv', 'others', 'consolidated')),
+    measure        TEXT NOT NULL CHECK (measure IN ('revenue', 'ebitda', 'ebit', 'pbt_bei')),
+    value_crore    NUMERIC NOT NULL,               -- as first reported (the quarter's own presentation)
+    restated_crore NUMERIC,                        -- a later presentation's different value, if any
+    adds_up        BOOLEAN NOT NULL,               -- businesses add up to consolidated on that slide
+    source_file    TEXT NOT NULL,
+    PRIMARY KEY (quarter, business, measure)
+);
+
+CREATE TABLE tata_market.source_documents (       -- every downloaded file and what could be read from it
+    kind         TEXT NOT NULL CHECK (kind IN ('tata_sales_release', 'tata_siam_report', 'competitor_release',
+                                               'tata_results')),
+    source_file  TEXT NOT NULL,
+    symbol       TEXT,
+    filed_at     TIMESTAMP,
+    period       TEXT,                            -- the month or quarter it reports on
+    status       TEXT NOT NULL,                   -- ok / scanned / no table ...
+    note         TEXT,
+    PRIMARY KEY (kind, source_file)
+);
+
+CREATE TABLE tata_market.load_runs (
+    loaded_at    TIMESTAMP NOT NULL,
+    table_name   TEXT NOT NULL,
+    rows         INTEGER NOT NULL,
+    input_file   TEXT NOT NULL,
+    input_sha256 TEXT NOT NULL,
+    PRIMARY KEY (loaded_at, table_name, input_file)
+);

@@ -129,12 +129,16 @@ def main():
     months = pd.period_range(FIRST, LAST, freq="M").strftime("%Y-%m")
     full = pd.MultiIndex.from_product([months, MEASURES], names=["month", "measure"]).to_frame(index=False)
     t = full.merge(t, on=["month", "measure"], how="left")
-    # derived: after the split there is no combined total (total = PV + CV); a lost PV row is total - CV
+    # derived: after the split there is no combined total (total = PV + CV); a lost PV row is total - CV.
+    # An incomplete SIAM total (a row unreadable) is replaced by PV + CV when both come from complete readings
     w = t.pivot(index="month", columns="measure", values="value")
+    st = t.pivot(index="month", columns="measure", values="status")
     for month in w.index:
         pv, cv, tot = w.at[month, "pv_domestic"], w.at[month, "cv_domestic"], w.at[month, "total_domestic"]
+        parts_complete = "incomplete" not in (st.at[month, "pv_domestic"], st.at[month, "cv_domestic"])
         fill = None
-        if pd.isna(tot) and pd.notna(pv) and pd.notna(cv):
+        if (pd.isna(tot) or st.at[month, "total_domestic"] == "incomplete") and pd.notna(pv) and pd.notna(cv) \
+                and parts_complete:
             fill = ("total_domestic", pv + cv, f"pv_domestic + cv_domestic = {pv:g} + {cv:g}")
         elif pd.isna(pv) and pd.notna(tot) and pd.notna(cv):
             fill = ("pv_domestic", tot - cv, f"total_domestic - cv_domestic = {tot:g} - {cv:g}")
