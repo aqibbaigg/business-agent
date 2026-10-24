@@ -169,6 +169,41 @@ def read_results(path):
     return best[:3] if best else None
 
 
+def shift_quarter(q, n):
+    idx = int(q[2:4]) * 4 + int(q[-1]) - 1 + n
+    return f"FY{idx // 4:02d}-Q{idx % 4 + 1}"
+
+
+def verified(rows):
+    """Each quarter is printed up to three times: in its own report ('quarter'), in the next one ('previous
+    quarter') and a year later ('same quarter last year'). A value is kept only when at least two readings
+    agree (within 0.5%), and only if plausible: revenue positive, |segment result| below that revenue."""
+    groups = {}
+    for r in rows:
+        offset = {"quarter": 0, "previous_quarter": -1, "same_quarter_last_year": -4}[r["column"]]
+        key = (r["symbol"], shift_quarter(r["quarter"], offset), r["section"], r["segment"])
+        groups.setdefault(key, []).append(r["value_crore"])
+    out = {}
+    for key, vals in groups.items():
+        best = None
+        for v in vals:
+            agree = sum(1 for w in vals if abs(w - v) <= 0.005 * abs(v) + 0.6)
+            if agree >= 2 and (best is None or agree > best[1]):
+                best = (v, agree)
+        if best:
+            out[key] = best
+    keep = []
+    for (symbol, quarter, section, segment), (v, agree) in out.items():
+        revenue = out.get((symbol, quarter, "revenue", segment), (None,))[0]
+        if section == "revenue" and v <= 0:
+            continue
+        if section == "results" and (revenue is None or abs(v) >= revenue):
+            continue
+        keep.append({"symbol": symbol, "quarter": quarter, "section": section, "segment": segment,
+                     "value_crore": v, "readings_agreeing": agree})
+    return keep
+
+
 def results_files():
     log = RAW_DIR / "nse_filings" / "download_log.csv"
     with log.open(encoding="utf-8") as f:
@@ -216,6 +251,13 @@ def main():
             w = csv.DictWriter(f, fieldnames=fields, extrasaction="ignore")
             w.writeheader()
             w.writerows(data)
+    good = verified(rows)
+    with (out / "financial_verified.csv").open("w", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, fieldnames=["symbol", "quarter", "section", "segment", "value_crore",
+                                          "readings_agreeing"])
+        w.writeheader()
+        w.writerows(sorted(good, key=lambda r: (r["symbol"], r["quarter"], r["section"], r["segment"])))
+    print(f"verified values (two readings agree, plausible): {len(good)}")
     ok = sum(1 for r in report if r["status"] == "ok")
     print(f"{len(report)} results files: {ok} with a segment table; {len(rows)} values -> {out}")
 
