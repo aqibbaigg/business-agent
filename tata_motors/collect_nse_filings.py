@@ -1,19 +1,23 @@
 """
-Tata Motors module — step 1: index of Tata's stock-exchange filings on NSE (free, official).
+Tata Motors module — step 1: stock-exchange filings on NSE (free, official), for Tata and its competitors.
 
 NSE's robots.txt allows automated access ("Allow: /"). Tata's own websites block scripts (HTTP 403),
 and its sales releases, SIAM reports and results are all filed with the exchanges, so NSE is the
-official archive:
-  TMPV  Tata Motors Passenger Vehicles Ltd = the old Tata Motors Ltd (all filings since 2015, renamed
-        at the October 2025 split; the old symbol TATAMOTORS no longer answers)
-  TMCV  Tata Motors Ltd = the commercial-vehicle company listed after the split
+official archive. Two groups, each with its own folder in TATA_RAW_DIR:
 
-    python collect_nse_filings.py index        every filing since April 2015 -> nse_filings/index.csv
-                                               (+ a count per year and kind, to check coverage first)
-    python collect_nse_filings.py reclassify   re-label the saved index (no request to NSE)
-    python collect_nse_filings.py download [sales|financials]
-                                               attachments of DOWNLOAD_KINDS[group] -> nse_filings/files/<kind>/
-                                               (ZIPs unpacked next to them; every file in download_log.csv)
+  tata          (nse_filings/)
+    TMPV  Tata Motors Passenger Vehicles Ltd = the old Tata Motors Ltd (all filings since 2015, renamed
+          at the October 2025 split; the old symbol TATAMOTORS no longer answers)
+    TMCV  Tata Motors Ltd = the commercial-vehicle company listed after the split
+  competitors   (competitor_filings/) — monthly sales releases only, for industry context and share
+    MARUTI, M&M, HYUNDAI (listed October 2024), ASHOKLEY, EICHERMOT
+
+    python collect_nse_filings.py index [tata|competitors]        every filing since April 2015 ->
+                                                                   <folder>/index.csv + a count per year and kind
+    python collect_nse_filings.py reclassify [tata|competitors]   re-label the saved index (no request to NSE)
+    python collect_nse_filings.py download sales|financials [tata|competitors]
+                                     attachments of DOWNLOAD_KINDS[...] -> <folder>/files/<kind>/
+                                     (ZIPs unpacked next to them; every file in <folder>/download_log.csv)
 
 Each filing is classified from its subject and file name (see KINDS); the full index is kept, so the
 classification can be checked and changed without asking NSE again.
@@ -29,9 +33,16 @@ from pathlib import PurePosixPath
 
 from common import log_download, polite_get, raw_dir, session
 
-API = "https://www.nseindia.com/api/corporate-announcements?index=equities&symbol={symbol}&from_date={a}&to_date={b}"
+API = "https://www.nseindia.com/api/corporate-announcements"
 REFERER = "https://www.nseindia.com/companies-listing/corporate-filings-announcements"
-SYMBOLS = {"TMPV": date(2015, 4, 1), "TMCV": date(2025, 10, 1)}
+GROUPS = {
+    "tata": {"folder": "nse_filings",
+             "symbols": {"TMPV": date(2015, 4, 1), "TMCV": date(2025, 10, 1)}},
+    "competitors": {"folder": "competitor_filings",
+                    "symbols": {"MARUTI": date(2015, 4, 1), "M&M": date(2015, 4, 1),
+                                "HYUNDAI": date(2024, 10, 1), "ASHOKLEY": date(2015, 4, 1),
+                                "EICHERMOT": date(2015, 4, 1)}},
+}
 WINDOW_DAYS = 91
 FIELDS = ["symbol", "an_dt", "desc", "attchmntText", "attchmntFile", "sm_name", "seq_id", "kind"]
 # first match wins; text = subject + description + file name, lower case. Checked against the subjects:
@@ -47,6 +58,11 @@ KINDS = [
                           r"|consider financial statements for the period ended"),
     ("sales_release", r"sales|growth trajectory|records a growth|drive growth|registers? (a )?growth"),
 ]
+# competitors only, checked before KINDS: their releases for businesses outside cars and trucks
+COMPETITOR_KINDS = [
+    ("farm_sales", r"farm equipment|tractor|\bfes\b"),                  # Mahindra tractors
+    ("two_wheeler_sales", r"royal enfield|motorcycle"),                  # Eicher's Royal Enfield
+]
 # notices ABOUT results (meeting dates, trading window, calls) are not results
 NOT_RESULTS = r"intimation|trading window|conference call|con\. call|will submit|will on the same day|schedule"
 DOWNLOAD_KINDS = {"sales": ("sales_release", "siam_report"),                     # steps 1b / 1c
@@ -54,9 +70,10 @@ DOWNLOAD_KINDS = {"sales": ("sales_release", "siam_report"),                    
 MAX_UNZIPPED_BYTES = 200 * 1024 * 1024
 
 
-def classify(row):
+def classify(row, group="tata"):
     text = " ".join(str(row.get(k) or "") for k in ("desc", "attchmntText", "attchmntFile")).lower()
-    kind = next((kind for kind, pattern in KINDS if re.search(pattern, text)), "other")
+    kinds = (COMPETITOR_KINDS if group == "competitors" else []) + KINDS
+    kind = next((kind for kind, pattern in kinds if re.search(pattern, text)), "other")
     if kind == "financial_results" and re.search(NOT_RESULTS, text):
         return "other"
     return "other" if kind == "not_sales" else kind
@@ -77,13 +94,25 @@ def windows(start, end):
         a = b + timedelta(days=1)
 
 
-def build_index():
+def index_path(group):
+    return raw_dir(GROUPS[group]["folder"]) / "index.csv"
+
+
+def save_index(rows, group):
+    with index_path(group).open("w", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, fieldnames=FIELDS)
+        w.writeheader()
+        w.writerows(rows)
+
+
+def build_index(group="tata"):
     s = session(REFERER)
     rows, seen = [], set()
-    for symbol, start in SYMBOLS.items():
+    for symbol, start in GROUPS[group]["symbols"].items():
         for a, b in windows(start, date.today()):
-            url = API.format(symbol=symbol, a=a.strftime("%d-%m-%Y"), b=b.strftime("%d-%m-%Y"))
-            r = polite_get(s, url)
+            params = {"index": "equities", "symbol": symbol,                 # requests encodes "M&M"
+                      "from_date": a.strftime("%d-%m-%Y"), "to_date": b.strftime("%d-%m-%Y")}
+            r = polite_get(s, API, params=params)
             if r.status_code != 200:
                 print(f"  {symbol} {a}..{b}: HTTP {r.status_code} -- left out, re-run to fill")
                 continue
@@ -95,19 +124,15 @@ def build_index():
                     continue
                 seen.add(key)
                 row = {k: x.get(k) for k in FIELDS if k not in ("symbol", "kind")}
-                row.update(symbol=symbol, kind=classify(x))
+                row.update(symbol=symbol, kind=classify(x, group))
                 rows.append(row)
             print(f"  {symbol} {a}..{b}: {len(data)} filings")
-    out = raw_dir("nse_filings") / "index.csv"
-    with out.open("w", newline="", encoding="utf-8") as f:
-        w = csv.DictWriter(f, fieldnames=FIELDS)
-        w.writeheader()
-        w.writerows(rows)
-    print(f"\nSaved {len(rows)} filings to {out}")
+    save_index(rows, group)
+    print(f"\nSaved {len(rows)} filings to {index_path(group)}")
     return rows
 
 
-def coverage(rows):
+def coverage(rows, group="tata"):
     """Filings per financial year (April-March) and kind."""
     def fy(an_dt):
         d = re.search(r"(\d{2})-(\w{3})-(\d{4})", an_dt or "")
@@ -117,19 +142,18 @@ def coverage(rows):
         year = int(d[3])
         return f"FY{(year + 1 if month >= 4 else year) % 100:02d}"
     counts = Counter((r["symbol"], fy(r["an_dt"]), r["kind"]) for r in rows)
-    kinds = [k for k, _ in KINDS] + ["other"]
-    print(f"\n{'symbol':<6} {'year':<5} " + " ".join(f"{k[:12]:>12}" for k in kinds))
+    kinds = [k for k, _ in (COMPETITOR_KINDS if group == "competitors" else []) + KINDS if k != "not_sales"] + ["other"]
+    print(f"\n{'symbol':<9} {'year':<5} " + " ".join(f"{k[:12]:>12}" for k in kinds))
     for symbol, year in sorted({(s, y) for s, y, _ in counts}):
-        print(f"{symbol:<6} {year:<5} " + " ".join(f"{counts[(symbol, year, k)]:>12}" for k in kinds))
+        print(f"{symbol:<9} {year:<5} " + " ".join(f"{counts[(symbol, year, k)]:>12}" for k in kinds))
 
 
-def reclassify():
+def reclassify(group="tata"):
     """Re-label the saved index with the current KINDS (no request to NSE)."""
-    path = raw_dir("nse_filings") / "index.csv"
-    with path.open(encoding="utf-8") as f:
+    with index_path(group).open(encoding="utf-8") as f:
         rows = list(csv.DictReader(f))
     for r in rows:
-        r["kind"] = classify(r)
+        r["kind"] = classify(r, group)
     # A results day whose results letter only says "Outcome of Board Meeting held on <date>" (e.g. 13 May
     # 2025): a board-meeting outcome filed the same day as an investor presentation, when no other filing
     # that day is already labelled as results.
@@ -140,10 +164,7 @@ def reclassify():
         if (r["kind"] == "other" and (r.get("desc") or "").startswith("Outcome of Board Meeting")
                 and day(r) in presentation_days and day(r) not in results_days):
             r["kind"] = "financial_results"
-    with path.open("w", newline="", encoding="utf-8") as f:
-        w = csv.DictWriter(f, fieldnames=FIELDS)
-        w.writeheader()
-        w.writerows(rows)
+    save_index(rows, group)
     return rows
 
 
@@ -165,15 +186,18 @@ def unzip_safely(zip_path, target):
     return out
 
 
-def download(rows, group="sales"):
+def download(rows, kind_group="sales", group="tata"):
     s = session(REFERER)
-    kinds = DOWNLOAD_KINDS[group]
+    folder_name = GROUPS[group]["folder"]
+    kinds = DOWNLOAD_KINDS[kind_group]
     todo = [r for r in rows if r["kind"] in kinds and (r.get("attchmntFile") or "").startswith("http")]
     print(f"{len(todo)} attachments of kinds {', '.join(kinds)}")
     done = failed = 0
     for i, r in enumerate(todo, 1):
         url = r["attchmntFile"]
-        folder = raw_dir("nse_filings") / "files" / r["kind"]
+        folder = raw_dir(folder_name) / "files" / r["kind"]
+        if group == "competitors":
+            folder = folder / r["symbol"].replace("&", "_")
         folder.mkdir(parents=True, exist_ok=True)
         dest = folder / url.rsplit("/", 1)[-1]
         if dest.exists():
@@ -184,7 +208,7 @@ def download(rows, group="sales"):
             print(f"  [{i}/{len(todo)}] HTTP {resp.status_code}: {url}")
             continue
         dest.write_bytes(resp.content)
-        log_download("nse_filings", url, dest, note=f"{r['symbol']} {r['an_dt']} {r['kind']}")
+        log_download(folder_name, url, dest, note=f"{r['symbol']} {r['an_dt']} {r['kind']}")
         if dest.suffix.lower() == ".zip":
             try:
                 unzip_safely(dest, folder / dest.stem)
@@ -197,12 +221,16 @@ def download(rows, group="sales"):
 
 
 if __name__ == "__main__":
-    step = sys.argv[1] if len(sys.argv) > 1 else "index"
+    args = sys.argv[1:] or ["index"]
+    step = args[0]
+    group = next((a for a in args[1:] if a in GROUPS), "tata")
     if step == "index":
-        coverage(build_index())
+        coverage(build_index(group), group)
     elif step == "reclassify":
-        coverage(reclassify())
+        coverage(reclassify(group), group)
     elif step == "download":
-        download(reclassify(), sys.argv[2] if len(sys.argv) > 2 else "sales")
+        kind_group = next((a for a in args[1:] if a in DOWNLOAD_KINDS), "sales")
+        download(reclassify(group), kind_group, group)
     else:
-        sys.exit("usage: python collect_nse_filings.py index | reclassify | download [sales|financials]")
+        sys.exit("usage: python collect_nse_filings.py index|reclassify [tata|competitors]\n"
+                 "       python collect_nse_filings.py download sales|financials [tata|competitors]")
