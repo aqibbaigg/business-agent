@@ -34,7 +34,7 @@ from common import RAW_DIR, raw_dir, sha256  # noqa: E402
 COMPANIES = [
     ("Tata Motors", r"^TATA (MOTORS( PASSENGER VEHICLES)? LTD|PASSENGER ELECTRIC MOBILITY)"),
     ("Maruti Suzuki", r"^MARUTI (SUZUKI|UDYOG)"),
-    ("Mahindra", r"^MAHINDRA (& MAHINDRA|ELECTRIC|REVA|LAST MILE)"),
+    ("Mahindra", r"^MAHINDRA (& MAHINDRA LIMITED(?! \((TRACTOR|SWARAJ))|ELECTRIC|REVA|LAST MILE)"),   # not tractors
     ("Hyundai", r"^HYUNDAI MOTOR"),
     ("Toyota", r"^TOYOTA"),
     ("Kia", r"^KIA "),
