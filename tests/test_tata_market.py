@@ -214,6 +214,42 @@ def test_dealer_stock_compares_the_same_months_of_other_years():
     assert ds[pd.to_datetime(ds.month).dt.month == 5].status.isin(["usual", "too few years"]).all()   # no gap, no alarm
 
 
+def _analysis_module():
+    tm_dir, before = str(ROOT / "tata_motors"), sys.modules.get("common")
+    sys.path.insert(0, tm_dir)
+    try:
+        sys.modules["common"] = load_module("tata_motors/common.py", "tata_common")
+        return load_module("tata_motors/analysis.py", "tata_analysis")
+    finally:
+        sys.modules.pop("common", None)
+        if before is not None:
+            sys.modules["common"] = before
+        sys.path.remove(tm_dir)
+
+
+@pytest.mark.parametrize("segment, category, models, family", [
+    ("PV", "UVC", "NEXON, PUNCH", "Nexon & Punch (compact SUVs)"),
+    ("PV", "UVC", "XON", "Nexon & Punch (compact SUVs)"),                    # a scan misread, kept by its category
+    ("PV", "UV1", "SUMO, NEXON", "Nexon & Punch (compact SUVs)"),             # reported together Sep 2017 - Mar 2020
+    ("PV", "UV1", "SUMO", "Safari, Harrier & large SUVs"),
+    ("PV", "UV1", "CURVV, SIERRA", "Curvv & Sierra (mid-size SUVs)"),
+    ("PV", "Compact", "ZEST,BOLT, TIAGO, TIGOR, ALTROZ", "Hatchbacks & sedans"),
+    ("PV", "Micro", "NANO", "Hatchbacks & sedans"),
+    ("PV", "V1", "VENTURE", "Vans (Venture)"),
+    ("CV", "N1-A1", "ACE, ACE EX", "Small cargo & pickups (up to 3.5 t)"),
+    ("CV", "N3-B2(d)", "Tractors with suitable Trailers", "Heavy trucks (over 12 t)"),
+    ("CV", "V2", "ACE MAGIC, MAGIC IRIS", "Passenger carriers (Magic, Venture)"),
+    ("CV", "M3-A1", "Buses", "Buses & vans (Winger, Starbus)"),
+])
+def test_model_families(segment, category, models, family):
+    assert _analysis_module().model_family(segment, category, models) == family
+
+
+def test_quarter_of_month():
+    an = _analysis_module()
+    assert [an.quarter_of_month(m) for m in ("2019-04", "2019-06", "2019-07", "2020-01", "2020-03")] ==         ["FY20-Q1", "FY20-Q1", "FY20-Q2", "FY20-Q4", "FY20-Q4"]
+
+
 @pytest.mark.parametrize("n, text", [(1, "1st"), (2, "2nd"), (3, "3rd"), (4, "4th"), (11, "11th"), (12, "12th"),
                                      (13, "13th"), (21, "21st"), (22, "22nd")])
 def test_ordinal(n, text):
@@ -297,6 +333,14 @@ class TestTataMarketSchema:
         reg = self.sql("SELECT DISTINCT source_file FROM tata_market.registrations_monthly")
         assert set(reg.source_file) <= set(files[files.status.isin(["ok", "check: rows don't add up"])].source_file)
 
+    def test_model_mix_adds_up_and_matches_tata_totals(self):
+        m = self.sql("SELECT * FROM tata_market.analysis_model_mix")
+        sums = m.groupby(["segment", "period_type", "period"]).share_pct.sum()
+        assert sums.sub(100).abs().max() < 1e-6
+        recent = m[(m.period_type == "fy") & (m.period >= "FY21")].drop_duplicates(["segment", "period"])
+        assert recent.vs_total_pct.sub(100).abs().max() < 0.1      # the model rows are a split of verified totals
+        assert (m.family != "Other").all()
+
     def test_tata_series_is_nearly_complete(self):
         s = self.sql("SELECT measure, status, COUNT(*) AS n FROM tata_market.wholesale_monthly "
                      "WHERE symbol = 'TATA' AND measure IN ('pv_domestic', 'cv_domestic') GROUP BY 1, 2")
@@ -312,7 +356,7 @@ class TestTataMarketSchema:
 
 @pytest.mark.db
 @pytest.mark.slow
-@pytest.mark.parametrize("page", ["tata_sales", "tata_market", "tata_forecast", "tata_quality"])
+@pytest.mark.parametrize("page", ["tata_sales", "tata_market", "tata_models", "tata_forecast", "tata_quality"])
 def test_tata_page_runs_without_errors(page):
     from streamlit.testing.v1 import AppTest
 

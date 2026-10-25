@@ -105,7 +105,11 @@ def wholesale():
 
 def siam():
     s = pd.read_csv(EXTRACTED / "siam_model_groups.csv")
-    s = s[s.source_file == s.groupby(["period_type", "period"]).source_file.transform("max")]  # latest filing
+    # latest filing per period AND segment: after the October 2025 split the PV and CV companies file separate
+    # reports for the same quarter (keeping one per period dropped every post-split PV quarter); 'latest' by the
+    # filing time in the file name, not by name order
+    s["filed"] = s.source_file.map(filed)
+    s = s[s.filed == s.groupby(["period_type", "period", "segment"]).filed.transform("max")]
     s = s.assign(models=s.models.fillna(""), units=s.value.round().astype(int),
                  period_start=pd.to_datetime(s.period_start).dt.date)
     return s[["period_type", "period", "period_start", "year_role", "segment", "category", "models", "measure",

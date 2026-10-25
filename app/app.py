@@ -44,6 +44,7 @@ pages = {
     "Tata Motors": [
         st.Page("views/tata_sales.py", title="Sales & Trends", icon=":material/directions_car:"),
         st.Page("views/tata_market.py", title="Market Share", icon=":material/pie_chart:"),
+        st.Page("views/tata_models.py", title="Model Mix", icon=":material/category:"),
         st.Page("views/tata_forecast.py", title="Forecast", icon=":material/insights:"),
         st.Page("views/tata_quality.py", title="Data Quality", icon=":material/fact_check:"),
     ],

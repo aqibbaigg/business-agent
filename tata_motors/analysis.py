@@ -23,6 +23,10 @@ Tables written to tata_market (rebuilt each run, after load_db.py):
   analysis_dealer_stock        Tata per month: vehicles added to dealer stock over the last 3 months, against the
                                SAME 3 months of every other year (dealers always stock up before the festive season
                                and sell down in December, so only a same-season comparison is fair); COVID left out
+  analysis_model_mix           Tata's domestic sales by model family (from its SIAM reports: monthly Apr 2015 - Mar 2020,
+                               quarterly since; months added up into quarters), per quarter and per financial year, with
+                               each family's share of its segment; 'complete' = every month / quarter of the period read;
+                               'vs_total_pct' = model rows / Tata's verified total (100 = nothing unreadable)
 """
 
 import sys
@@ -229,6 +233,88 @@ def dealer_stock(vs, window=3, min_years=4):
     return pd.DataFrame(rows, columns=cols)
 
 
+# (family, rule): first match wins; on the model names Tata prints in its SIAM report, else on the SIAM category
+PV_FAMILIES = [
+    ("Nexon & Punch (compact SUVs)", lambda cat, m: "NEXON" in m or "PUNCH" in m or cat == "UVC"),  # UVC: 'XON' misread
+    ("Curvv & Sierra (mid-size SUVs)", lambda cat, m: "CURVV" in m or "SIERRA" in m),
+    ("Safari, Harrier & large SUVs", lambda cat, m: cat in ("UV1", "UV2", "UV3")),
+    ("Hatchbacks & sedans", lambda cat, m: cat in ("Micro", "Compact", "Mid-Size")),
+    ("Vans (Venture)", lambda cat, m: cat == "V1"),
+]
+CV_FAMILIES = [
+    ("Small cargo & pickups (up to 3.5 t)", lambda cat, m: cat.startswith("N1")),
+    ("Light & medium trucks (3.5-12 t)", lambda cat, m: cat.startswith("N2")),
+    ("Heavy trucks (over 12 t)", lambda cat, m: cat.startswith("N3")),
+    ("Passenger carriers (Magic, Venture)", lambda cat, m: cat.startswith("V")),
+    ("Buses & vans (Winger, Starbus)", lambda cat, m: cat.startswith("M")),
+]
+
+
+def model_family(segment, category, models):
+    m = " ".join(str(models or "").upper().split())
+    for family, rule in (PV_FAMILIES if segment == "PV" else CV_FAMILIES):
+        if rule(category, m):
+            return family
+    return "Other"
+
+
+def quarter_of_month(month):
+    """'2019-05' -> 'FY20-Q1'."""
+    m = pd.Period(month, "M")
+    return f"FY{(m.year + (m.month >= 4)) % 100:02d}-Q{(m.month - 4) % 12 // 3 + 1}"
+
+
+def model_mix(w):
+    """w: monthly() wholesale, used to check each period's model rows against Tata's verified total
+    ('vs_total_pct' = model rows / verified total, only when every month of the period is verified)."""
+    cols = ["segment", "family", "period_type", "period", "units", "segment_units", "share_pct", "parts", "complete",
+            "vs_total_pct"]
+    s = read_sql(f"SELECT period_type, period, segment, category, models, units FROM {SCHEMA}.siam_model_groups "
+                 "WHERE year_role = 'current' AND measure = 'domestic_sales' AND segment IN ('PV', 'CV')")
+    if s.empty:
+        return pd.DataFrame(columns=cols)
+    s = s[(s.period_type == "quarter") | (s.period >= "2015-04")]          # March 2015 is before the series starts
+    s["family"] = [model_family(a, b, c) for a, b, c in zip(s.segment, s.category, s.models)]
+    s["quarter"] = [quarter_of_month(p) if t == "month" else p for t, p in zip(s.period_type, s.period)]
+    s["fy"] = s.quarter.str[:4]
+    # how many months (monthly era) or quarters a period was built from, per segment
+    q_parts = s.groupby(["segment", "quarter"]).apply(
+        lambda g: g.period.nunique() if (g.period_type == "month").all() else 3, include_groups=False)
+    out = []
+    for level, key in (("quarter", "quarter"), ("fy", "fy")):
+        g = s.groupby(["segment", key, "family"], as_index=False).units.sum().rename(columns={key: "period"})
+        g["segment_units"] = g.groupby(["segment", "period"]).units.transform("sum")
+        if level == "quarter":
+            g["parts"] = [int(q_parts[(sg, p)]) for sg, p in zip(g.segment, g.period)]
+            g["complete"] = g.parts == 3
+        else:                                              # months of the year that were read
+            months = s.assign(m=[1 if t == "month" else 3 for t in s.period_type]).drop_duplicates(
+                ["segment", "fy", "period"]).groupby(["segment", "fy"]).m.sum()
+            g["parts"] = [int(months[(sg, p)]) for sg, p in zip(g.segment, g.period)]
+            g["complete"] = g.parts == 12
+        g["period_type"] = level
+        out.append(g)
+    out = pd.concat(out, ignore_index=True)
+    out["share_pct"] = np.where(out.segment_units > 0, 100 * out.units / out.segment_units.where(out.segment_units > 0), 0)
+    t = w[(w.symbol == "TATA") & w.measure.isin(["pv_domestic", "cv_domestic"])].copy()
+    t["segment"] = t.measure.map({"pv_domestic": "PV", "cv_domestic": "CV"})
+    t["quarter"] = [quarter_of_month(m.strftime("%Y-%m")) for m in t.month]
+    t["fy"] = t.quarter.str[:4]
+    totals = {}
+    for level, key in (("quarter", "quarter"), ("fy", "fy")):
+        g = t.groupby(["segment", key]).agg(units=("units", "sum"), counted=("counts", "sum"), months=("month", "count"))
+        for (sg, per), x in g.iterrows():
+            if x.counted == x.months:                          # every month verified (a running year: so far)
+                totals[(level, sg, per)] = (x.units, x.months)
+    # compared only when the model data covers the same months as the verified total
+    out["vs_total_pct"] = [100 * u / totals[(lv, sg, p)][0]
+                           if (lv, sg, p) in totals and totals[(lv, sg, p)][1] == parts and totals[(lv, sg, p)][0]
+                           else None
+                           for lv, sg, p, u, parts in zip(out.period_type, out.segment, out.period, out.segment_units,
+                                                          out.parts)]
+    return out[cols]
+
+
 def main():
     w = monthly()
     out = {"analysis_fy_summary": fy_summary(w), "analysis_seasonality": seasonality(w),
@@ -236,6 +322,7 @@ def main():
            "analysis_registration_share": registration_share(),
            "analysis_registrations_vs_wholesale": registrations_vs_wholesale(w)}
     out["analysis_dealer_stock"] = dealer_stock(out["analysis_registrations_vs_wholesale"])
+    out["analysis_model_mix"] = model_mix(w)
     with get_engine().begin() as conn:
         for name, df in out.items():
             df.to_sql(name, conn, schema=SCHEMA, if_exists="replace", index=False, method="multi", chunksize=2000)
