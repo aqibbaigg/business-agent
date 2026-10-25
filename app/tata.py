@@ -75,6 +75,12 @@ def pct(x, signed=True):
     return f"{x:+.1f}%" if signed else f"{x:.1f}%"
 
 
+def ordinal(n):
+    """1 -> '1st', 2 -> '2nd', 11 -> '11th', 23 -> '23rd'."""
+    suffix = "th" if 11 <= n % 100 <= 13 else {1: "st", 2: "nd", 3: "rd"}.get(n % 10, "th")
+    return f"{n}{suffix}"
+
+
 def show(fig, key=None):
     """common.show without the morph animation: with layout.transition set, Plotly leaves the plot's clip
     rectangle ~22 px short of the axis, cutting the last bar of a 12-month chart (measured in Edge). The shared

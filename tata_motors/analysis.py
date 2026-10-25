@@ -20,6 +20,9 @@ Tables written to tata_market (rebuilt each run, after load_db.py):
                                category group, per month and per full financial year (all 12 months exported)
   analysis_registrations_vs_wholesale  Tata per month: registrations vs wholesale (PV: Four Wheeler; CV: Goods
                                Vehicle + Bus); wholesale - registrations ~ vehicles added to dealer stock
+  analysis_dealer_stock        Tata per month: vehicles added to dealer stock over the last 3 months, against the
+                               SAME 3 months of every other year (dealers always stock up before the festive season
+                               and sell down in December, so only a same-season comparison is fair); COVID left out
 """
 
 import sys
@@ -192,12 +195,47 @@ def registrations_vs_wholesale(w):
     return pd.DataFrame(rows, columns=cols)
 
 
+def dealer_stock(vs, window=3, min_years=4):
+    """One row per segment and month: stock added over `window` months, the usual range for those calendar months
+    (25th-75th percentile of the other years), the rank among all years and a status: highest / lowest on record
+    (beyond every other year), above / below usual (outside the middle half), usual."""
+    cols = ["segment", "month", "net_added", "added_3m", "usual_low", "usual_median", "usual_high", "years_compared",
+            "rank_highest", "status"]
+    rows = []
+    for segment, g in vs.groupby("segment"):
+        g = g.assign(month=pd.to_datetime(g.month)).set_index("month").sort_index()
+        full = g.reindex(pd.date_range(g.index.min(), g.index.max(), freq="MS"))
+        net = full.wholesale_minus_registrations
+        added = net.rolling(window).sum()                     # NaN when a month in the window is missing
+        covid = pd.Series(False, index=added.index)
+        for m in added.index:                                 # a window touching COVID months is not a normal year
+            covid[m] = any(pd.Timestamp(COVID[0]) <= m - pd.DateOffset(months=k) <= pd.Timestamp(COVID[1])
+                           for k in range(window))
+        for m, a in added.items():
+            if pd.isna(a):
+                continue
+            same = added[(added.index.month == m.month) & ~covid & added.notna()]
+            others = same.drop(m, errors="ignore")
+            row = {"segment": segment, "month": m.date(), "net_added": int(net[m]), "added_3m": int(a),
+                   "years_compared": len(others), "usual_low": None, "usual_median": None, "usual_high": None,
+                   "rank_highest": None, "status": "covid" if covid[m] else "too few years"}
+            if len(others) >= min_years and not covid[m]:
+                lo, med, hi = others.quantile([0.25, 0.5, 0.75])
+                status = ("highest on record" if a > others.max() else "lowest on record" if a < others.min()
+                          else "above usual" if a > hi else "below usual" if a < lo else "usual")
+                row.update(usual_low=lo, usual_median=med, usual_high=hi, rank_highest=int((same > a).sum()) + 1,
+                           status=status)
+            rows.append(row)
+    return pd.DataFrame(rows, columns=cols)
+
+
 def main():
     w = monthly()
     out = {"analysis_fy_summary": fy_summary(w), "analysis_seasonality": seasonality(w),
            "analysis_market_share": market_share(w), "analysis_revenue_per_vehicle": revenue_per_vehicle(w),
            "analysis_registration_share": registration_share(),
            "analysis_registrations_vs_wholesale": registrations_vs_wholesale(w)}
+    out["analysis_dealer_stock"] = dealer_stock(out["analysis_registrations_vs_wholesale"])
     with get_engine().begin() as conn:
         for name, df in out.items():
             df.to_sql(name, conn, schema=SCHEMA, if_exists="replace", index=False, method="multi", chunksize=2000)

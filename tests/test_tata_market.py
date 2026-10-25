@@ -183,6 +183,45 @@ def test_vahan_month_still_running_is_dropped(tmp_path, monkeypatch):
     assert "Jun 2026" in info["note"] and info["months_kept"] == 2
 
 
+def _dealer_gaps(values_by_year, month=9):
+    """vs rows (segment pv) where only the 3 months to `month` carry a gap, given per year."""
+    rows = []
+    for year, v in values_by_year.items():
+        for m in pd.date_range(f"{year}-01-01", f"{year}-12-01", freq="MS"):
+            gap = v / 3 if month - 2 <= m.month <= month else 0
+            rows.append({"segment": "pv", "month": m.date(), "registrations": 1000, "wholesale": 1000 + gap,
+                         "wholesale_minus_registrations": gap})
+    return pd.DataFrame(rows)
+
+
+def test_dealer_stock_compares_the_same_months_of_other_years():
+    tm_dir, before = str(ROOT / "tata_motors"), sys.modules.get("common")
+    sys.path.insert(0, tm_dir)
+    try:
+        sys.modules["common"] = load_module("tata_motors/common.py", "tata_common")
+        analysis = load_module("tata_motors/analysis.py", "tata_analysis")
+    finally:                                                       # put back exactly what was there
+        sys.modules.pop("common", None)
+        if before is not None:
+            sys.modules["common"] = before
+        sys.path.remove(tm_dir)
+    years = {2015: 3000, 2016: 6000, 2017: 9000, 2018: 12000, 2019: 15000, 2023: 30000, 2024: 3000}
+    ds = analysis.dealer_stock(_dealer_gaps(years))
+    sep = ds[pd.to_datetime(ds.month).dt.month == 9].set_index(pd.to_datetime(ds[pd.to_datetime(ds.month).dt.month == 9].month).dt.year)
+    assert sep.at[2023, "status"] == "highest on record" and sep.at[2023, "rank_highest"] == 1
+    assert sep.at[2024, "status"] in ("lowest on record", "below usual")
+    assert sep.at[2018, "status"] == "usual"
+    assert ds[pd.to_datetime(ds.month).dt.month == 5].status.isin(["usual", "too few years"]).all()   # no gap, no alarm
+
+
+@pytest.mark.parametrize("n, text", [(1, "1st"), (2, "2nd"), (3, "3rd"), (4, "4th"), (11, "11th"), (12, "12th"),
+                                     (13, "13th"), (21, "21st"), (22, "22nd")])
+def test_ordinal(n, text):
+    sys.path.insert(0, str(ROOT_APP))
+    import tata
+    assert tata.ordinal(n) == text
+
+
 def test_every_loaded_measure_has_a_definition():
     if not (ld.EXTRACTED / "competitor_monthly.csv").exists():
         pytest.skip("Tata files not extracted on this machine")

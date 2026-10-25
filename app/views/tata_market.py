@@ -178,6 +178,48 @@ else:
                    "Commercial vehicles compare Goods Vehicle (+ Bus once exported) with Tata's commercial vehicle "
                    "wholesale, which also includes passenger carriers.")
 
+        # dealer stock tracker: the last 3 months against the same 3 months of every other year
+        ds = t.sql(f"SELECT * FROM {t.SCHEMA}.analysis_dealer_stock WHERE segment = :s ORDER BY month", {"s": seg})
+        ds["month"] = pd.to_datetime(ds.month)
+        judged = ds[ds.usual_median.notna()]
+        if len(judged):
+            now = judged.iloc[-1]
+            start = now.month - pd.DateOffset(months=2)
+            window = f"{start:%b}–{now.month:%b %Y}"
+            same = ds[(ds.month.dt.month == now.month.month) & ds.status.ne("covid")]
+            badge = {"highest on record": ":red-badge[:material/warning: Highest on record]",
+                     "above usual": ":orange-badge[:material/trending_up: Above usual]",
+                     "usual": ":green-badge[:material/check_circle: Usual]",
+                     "below usual": ":blue-badge[:material/trending_down: Below usual]",
+                     "lowest on record": ":violet-badge[:material/trending_down: Lowest on record]"}[now.status]
+            n_years = int(now.years_compared) + 1
+            st.markdown(f"**Dealer stock, {window}** &nbsp; {badge} &nbsp; "
+                        f"{t.ordinal(int(now.rank_highest))} highest of {n_years} years for these months")
+            k = st.columns(3)
+            k[0].metric(f"Added to dealer stock, {window}", f"{int(now.added_3m):+,}", icon=":material/warehouse:",
+                        help="Sent to dealers minus registered by customers over the 3 months. Negative = dealers "
+                             "sold more than they received.")
+            k[1].metric("Usual for these months", f"{now.usual_low:+,.0f} to {now.usual_high:+,.0f}",
+                        icon=":material/straighten:", help=f"Middle half of the {int(now.years_compared)} other years "
+                        f"(median {now.usual_median:+,.0f}); COVID months left out")
+            k[2].metric("Last month alone", f"{int(now.net_added):+,}", icon=":material/calendar_month:",
+                        help=f"{now.month:%B %Y}")
+            fig = go.Figure(go.Bar(x=same.month.dt.year.astype(str), y=same.added_3m,
+                                   marker_color=[c.BLUE if m == now.month else c.AXIS for m in same.month],
+                                   text=[f"{v:+,}" for v in same.added_3m], textposition="outside",
+                                   hovertemplate="%{x}: <b>%{y:+,}</b> added<extra></extra>"))
+            fig.add_hline(y=now.usual_median, line_dash="dot", line_color=c.INK2,
+                          annotation_text="usual (median)", annotation_position="bottom right",
+                          annotation_font_color=c.INK2)
+            t.show(c.label_room(c.style(fig, height=320, title=f"Stock added in {start:%b}–{now.month:%b}, every year",
+                                        y_title="Vehicles"), same.added_3m, axis="y", pad=0.15),
+                   key=f"tata_dealer_stock_{seg}")
+            st.caption("Dealers always stock up before the festive season (Jul–Sep) and sell down in December, so each "
+                       "year is compared only with the same months of other years."
+                       + (" Commercial vehicles: Tata's figure also includes buses and passenger carriers, which "
+                          "VAHAN counts separately, so compare the bars with each other rather than reading them as "
+                          "real stock." if seg == "cv" else ""))
+
 # --- revenue per vehicle -----------------------------------------------------------------------------
 c.section("Revenue per vehicle", "Quarterly revenue of each business ÷ vehicles sold (India + exports), "
           "in ₹ lakh (1 lakh = 100,000 rupees). Revenue also includes spare parts and services.", icon="dollar")
