@@ -212,10 +212,9 @@ else:
                                    marker_color=[c.BLUE if m == now.month else c.AXIS for m in same.month],
                                    text=[f"{v:+,}" for v in same.added_3m], textposition="outside",
                                    hovertemplate="%{x}: <b>%{y:+,}</b> added<extra></extra>"))
-            fig.add_hline(y=now.usual_median, line_dash="dot", line_color=c.INK2,
-                          annotation_text="usual (median)", annotation_position="bottom right",
-                          annotation_font_color=c.INK2)
-            t.show(c.label_room(c.style(fig, height=320, title=f"Stock added in {start:%b}–{now.month:%b}, every year",
+            fig.add_hline(y=now.usual_median, line_dash="dot", line_color=c.INK2)
+            t.show(c.label_room(c.style(fig, height=320, title=f"Stock added in {start:%b}–{now.month:%b}, every year "
+                                                                 "(dotted line = usual)",
                                         y_title="Vehicles"), same.added_3m, axis="y", pad=0.15),
                    key=f"tata_dealer_stock_{seg}")
             st.caption("Dealers always stock up before the festive season (Jul–Sep) and sell down in December, so each "
