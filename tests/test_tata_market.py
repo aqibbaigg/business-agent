@@ -297,3 +297,26 @@ def test_tata_charts_never_morph(monkeypatch):
     monkeypatch.setattr(tata.c, "show", lambda f, key=None: shown.setdefault("fig", f))
     tata.show(fig, key="x")
     assert shown["fig"].layout.transition.duration is None
+
+
+@pytest.mark.db
+@pytest.mark.slow
+def test_whole_market_year_slider():
+    from streamlit.testing.v1 import AppTest
+    if not ld.registrations()[0].shape[0]:
+        pytest.skip("no VAHAN reports loaded")
+    at = AppTest.from_file(str(ROOT_APP / "app.py"), default_timeout=300)
+    at.run()
+    at.switch_page("views/tata_market.py")
+    at.run()
+    group = at.segmented_control(key="tata_vahan_group").value
+    slider = at.select_slider(key=f"tata_vahan_year_{group}")
+    years = slider.options
+    slider.set_value(years[0]).run()                                  # the first year has no year before it
+    share = next(m for m in at.metric if m.label.startswith("Tata's share, FY") and m.label.endswith(years[0][:4]))
+    assert not share.delta
+    last = at.select_slider(key=f"tata_vahan_year_{group}").options[-1]
+    at.select_slider(key=f"tata_vahan_year_{group}").set_value(last).run()
+    assert not at.exception, [e.message for e in at.exception]
+    share = [m for m in at.metric if m.label.startswith(f"Tata's share, {last[:4]}")]
+    assert share and ("same months" in share[0].delta or "so far" not in last)   # a part-year compares like months

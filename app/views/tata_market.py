@@ -89,45 +89,67 @@ else:
     groups = [g for g in GROUPS if g in set(reg.category_group)] + sorted(set(reg.category_group) - set(GROUPS))
     group = st.segmented_control("Vehicles", groups, default=groups[0], format_func=lambda g: GROUPS.get(g, g),
                                  key="tata_vahan_group", label_visibility="collapsed") or groups[0]
-    r = reg[reg.category_group == group]
-    ry, rm = r[r.period_type == "fy"], r[r.period_type == "month"].assign(month=lambda x: pd.to_datetime(x.period))
-    if ry.empty:
-        st.info("No full financial year exported for this group yet: monthly shares below.", icon=":material/info:")
-        latest_y = None
-    else:
-        latest_y = ry.period.max()
-        y = ry[ry.period == latest_y].sort_values("units", ascending=False)
-        rank = list(y.company).index("Tata Motors") + 1 if "Tata Motors" in set(y.company) else None
-        tata_y = y[y.company == "Tata Motors"]
-        prev = ry[(ry.company == "Tata Motors") & (ry.period < latest_y)].sort_values("period")
-        k = st.columns(3)
-        k[0].metric(f"Tata's share, {latest_y}", f"{tata_y.share_pct.iloc[0]:.1f}%" if len(tata_y) else "—",
-                    icon=":material/pie_chart:", help=f"{latest_y} = financial year {t.fy_range(latest_y)}",
-                    delta=f"{tata_y.share_pct.iloc[0] - prev.share_pct.iloc[-1]:+.1f} points vs {prev.period.iloc[-1]}"
-                    if len(tata_y) and len(prev) else None)
-        k[1].metric(f"Tata's rank, {latest_y}", f"#{rank}" if rank else "—", icon=":material/emoji_events:")
-        k[2].metric(f"All registrations, {latest_y}", c.fmt_int(y.units.sum()), icon=":material/how_to_reg:")
-        top = y.head(10)
-        bars = pd.concat([top, pd.DataFrame([{"company": "All others", "units": y.units.iloc[10:].sum(),
-                                              "share_pct": y.share_pct.iloc[10:].sum()}])]).iloc[::-1]
-        cols = st.columns([1, 1.3])
-        fig = go.Figure(go.Bar(x=bars.share_pct, y=bars.company, orientation="h",
-                               marker_color=[c.BLUE if x == "Tata Motors" else c.AXIS for x in bars.company],
-                               text=[f"{v:.1f}%" for v in bars.share_pct], textposition="outside",
-                               customdata=[c.fmt_int(u) for u in bars.units],
-                               hovertemplate="%{y}: <b>%{x:.1f}%</b> (%{customdata} registered)<extra></extra>"))
-        with cols[0]:
-            t.show(c.label_room(c.style(fig, height=420, title=f"{latest_y} ({t.fy_range(latest_y)})"),
-                                bars.share_pct, pad=0.3), key=f"tata_vahan_bars_{group}")
-        tm = rm[rm.company == "Tata Motors"].sort_values("month")
-        fig = go.Figure(go.Scatter(x=tm.month, y=tm.share_pct, mode="lines+markers", line=dict(color=c.BLUE, width=2),
-                                   marker=dict(size=5), name="Tata Motors",
-                                   hovertemplate="%{x|%b %Y}: <b>%{y:.1f}%</b><extra></extra>"))
-        with cols[1]:
-            fig = c.style(fig, height=420, title="Tata's share of registrations, month by month",
-                          y_title="% of all registrations")
-            fig.update_layout(margin_r=36)                  # room for the last month's label
-            t.show(fig, key=f"tata_vahan_trend_{group}")
+    r = reg[(reg.category_group == group) & (reg.period_type == "month")]
+    rm = r.assign(month=pd.to_datetime(r.period))
+    rm["fy"] = [f"FY{(m.year + (m.month >= 4)) % 100:02d}" for m in rm.month]     # April-March
+    span = rm.groupby("fy").month.agg(["min", "max", "nunique"])                   # FY labels sort in time order
+
+    def year_label(fy):
+        x = span.loc[fy]
+        return fy if x["nunique"] == 12 else f"{fy} so far ({x['min']:%b}–{x['max']:%b %Y})"
+
+    years = list(span.index)
+    full = [fy for fy in years if span.at[fy, "nunique"] == 12]
+    year = st.select_slider("Financial year", options=years, value=(full or years)[-1], format_func=year_label,
+                            key=f"tata_vahan_year_{group}", help="FY = financial year, April to March. The current "
+                            "year is shown so far and compared with the same months a year earlier.")
+    partial = span.at[year, "nunique"] < 12
+    months = list(pd.DatetimeIndex(rm[rm.fy == year].month.unique()).sort_values())
+    y = rm[rm.fy == year].groupby("company", as_index=False).units.sum().sort_values("units", ascending=False)
+    y["share_pct"] = 100 * y.units / y.units.sum()
+    # the year before, over the same months (a part-year is compared with the same part of the year before)
+    before = rm[rm.month.isin([m - pd.DateOffset(years=1) for m in months])]
+    prev_share, prev_label = None, None
+    if before.month.nunique() == len(months):
+        pt = before.groupby("company").units.sum()
+        prev_share = 100 * pt.get("Tata Motors", 0) / pt.sum()
+        prev_fy = before.fy.iloc[0]
+        prev_label = f"same months of {prev_fy}" if partial else prev_fy
+    period_text = (f"{months[0]:%b %Y} – {months[-1]:%b %Y}, so far" if partial else t.fy_range(year))
+    rank = list(y.company).index("Tata Motors") + 1 if "Tata Motors" in set(y.company) else None
+    tata_y = y[y.company == "Tata Motors"]
+    k = st.columns(3)
+    k[0].metric(f"Tata's share, {year}", f"{tata_y.share_pct.iloc[0]:.1f}%" if len(tata_y) else "—",
+                icon=":material/pie_chart:", help=f"{year}: {period_text}",
+                delta=f"{tata_y.share_pct.iloc[0] - prev_share:+.1f} points vs {prev_label}"
+                if len(tata_y) and prev_share is not None else None)
+    k[1].metric(f"Tata's rank, {year}", f"#{rank}" if rank else "—", icon=":material/emoji_events:")
+    k[2].metric(f"All registrations, {year}", c.fmt_int(y.units.sum()), icon=":material/how_to_reg:",
+                help=period_text)
+    top = y.head(10)
+    bars = pd.concat([top, pd.DataFrame([{"company": "All others", "units": y.units.iloc[10:].sum(),
+                                          "share_pct": y.share_pct.iloc[10:].sum()}])]).iloc[::-1]
+    cols = st.columns([1, 1.3])
+    fig = go.Figure(go.Bar(x=bars.share_pct, y=bars.company, orientation="h",
+                           marker_color=[c.BLUE if x == "Tata Motors" else c.AXIS for x in bars.company],
+                           text=[f"{v:.1f}%" for v in bars.share_pct], textposition="outside",
+                           customdata=[c.fmt_int(u) for u in bars.units],
+                           hovertemplate="%{y}: <b>%{x:.1f}%</b> (%{customdata} registered)<extra></extra>"))
+    with cols[0]:
+        t.show(c.label_room(c.style(fig, height=420, title=f"{year} ({period_text})"), bars.share_pct, pad=0.3),
+               key=f"tata_vahan_bars_{group}")
+    tm = rm[rm.company == "Tata Motors"].sort_values("month")
+    fig = go.Figure(go.Scatter(x=tm.month, y=tm.share_pct, mode="lines+markers", line=dict(color=c.BLUE, width=2),
+                               marker=dict(size=5), name="Tata Motors",
+                               hovertemplate="%{x|%b %Y}: <b>%{y:.1f}%</b><extra></extra>"))
+    fig.add_vrect(x0=months[0] - pd.Timedelta(days=15), x1=months[-1] + pd.Timedelta(days=15), fillcolor=c.BLUE,
+                  opacity=0.08, line_width=0, annotation_text=year, annotation_position="top left",
+                  annotation_font_color=c.INK2)                  # the chosen year
+    with cols[1]:
+        fig = c.style(fig, height=420, title="Tata's share of registrations, month by month",
+                      y_title="% of all registrations")
+        fig.update_layout(margin_r=36)                      # room for the last month's label
+        t.show(fig, key=f"tata_vahan_trend_{group}")
     loaded = t.sql(f"SELECT financial_year FROM {t.SCHEMA}.vahan_files WHERE category_group = :g "
                    "AND status IN ('ok', 'check: rows don''t add up') ORDER BY 1", {"g": group})
     st.caption(f"Loaded for this group: {', '.join(loaded.financial_year) or '—'}. Tata = Tata Motors Passenger "
