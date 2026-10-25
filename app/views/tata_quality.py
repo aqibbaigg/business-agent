@@ -1,8 +1,12 @@
+import importlib
+
 import pandas as pd
 import streamlit as st
 
 import common as c
 import tata as t
+
+importlib.reload(t)      # a running app keeps old modules: pick up helpers added to tata.py since it started
 
 t.require()
 w = t.sql(f"SELECT symbol, month, measure, units, status, readings FROM {t.SCHEMA}.wholesale_monthly")

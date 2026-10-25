@@ -1,9 +1,13 @@
+import importlib
+
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
 import common as c
 import tata as t
+
+importlib.reload(t)      # a running app keeps old modules: pick up helpers added to tata.py since it started
 
 t.require()
 d = t.monthly("TATA")
