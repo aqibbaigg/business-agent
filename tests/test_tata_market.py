@@ -5,7 +5,9 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from conftest import load_module
+from conftest import ROOT, load_module
+
+ROOT_APP = ROOT / "app"
 
 # the Tata scripts import their own 'common' (tata_motors/common.py), the app has another (app/common.py):
 # give the Tata scripts theirs while they load, then put the app's back
@@ -186,3 +188,35 @@ class TestTataMarketSchema:
                       "WHERE measure = 'pv_domestic' AND month = '2025-09-01'").set_index("symbol").units
         share = pv / pv.sum()
         assert share["MARUTI"] > share["TATA"] > 0.1        # Maruti leads; Tata a clear second tier
+
+
+@pytest.mark.db
+@pytest.mark.slow
+@pytest.mark.parametrize("page", ["tata_sales", "tata_market", "tata_forecast", "tata_quality"])
+def test_tata_page_runs_without_errors(page):
+    from streamlit.testing.v1 import AppTest
+
+    from conftest import ROOT
+    at = AppTest.from_file(str(ROOT / "app" / "app.py"), default_timeout=300)
+    at.run()
+    at.switch_page(f"views/{page}.py")
+    at.run()
+    assert not at.exception, [e.message for e in at.exception]
+    assert len(at.metric) >= 3
+
+
+@pytest.mark.db
+def test_tata_charts_never_morph(monkeypatch):
+    # with layout.transition Plotly leaves the clip rectangle ~22 px short of the axis (the last bar of a
+    # 12-month chart was cut off in the browser): Tata charts are drawn through tata.show, which removes it
+    sys.path.insert(0, str(ROOT_APP))
+    import plotly.graph_objects as go
+
+    import common
+    import tata
+    fig = common.style(go.Figure(go.Bar(x=["a"], y=[1])))
+    assert fig.layout.transition.duration                               # the shared style morphs
+    shown = {}
+    monkeypatch.setattr(tata.c, "show", lambda f, key=None: shown.setdefault("fig", f))
+    tata.show(fig, key="x")
+    assert shown["fig"].layout.transition.duration is None

@@ -11,6 +11,8 @@ Pages
   Customers         churn risk, segments and lifetime value; look up any customer
   Profit & Pricing  margins, price sensitivity, a discount what-if simulator, margin leakage
   Data Quality      validation results and the database health check
+  Tata Motors       Sales & Trends, Market Share, Forecast, Data Quality: Tata's monthly sales from stock-exchange
+                    filings (schema tata_market, built by tata_motors/run_tata_pipeline.py; see app/tata.py)
 
 Look and feel: app/style.css (cards, sidebar, buttons, animations), app/fx.js (rolling numbers, scroll
 reveal, spotlight, ripple), common.page_header / section / step (coloured banners and titles),
@@ -39,6 +41,12 @@ pages = {
     ],
     "Checks": [st.Page("views/quality.py", title="Data Quality", icon=":material/verified:"),
                st.Page("views/health.py", title="Model Health", icon=":material/health_and_safety:")],
+    "Tata Motors": [
+        st.Page("views/tata_sales.py", title="Sales & Trends", icon=":material/directions_car:"),
+        st.Page("views/tata_market.py", title="Market Share", icon=":material/pie_chart:"),
+        st.Page("views/tata_forecast.py", title="Forecast", icon=":material/insights:"),
+        st.Page("views/tata_quality.py", title="Data Quality", icon=":material/fact_check:"),
+    ],
 }
 nav = st.navigation(pages)
 

@@ -1,0 +1,96 @@
+import pandas as pd
+import streamlit as st
+
+import common as c
+import tata as t
+
+t.require()
+w = t.sql(f"SELECT symbol, month, measure, units, status, readings FROM {t.SCHEMA}.wholesale_monthly")
+docs = t.sql(f"SELECT kind, symbol, status FROM {t.SCHEMA}.source_documents")
+w["month"] = pd.to_datetime(w.month)
+MAIN = {"TATA": ["pv_domestic", "cv_domestic"], "MARUTI": ["pv_domestic"], "M&M": ["pv_domestic", "cv_lcv_domestic"],
+        "HYUNDAI": ["pv_domestic"], "ASHOKLEY": ["cv_domestic"], "EICHERMOT": ["cv_domestic"]}
+ORDER = ["verified", "single", "derived", "conflict", "incomplete", "missing", "not reported", "not listed"]
+
+
+def ranges(months):
+    """['2015-07', '2015-08', '2016-04'] -> 'Jul 2015 – Aug 2015, Apr 2016'."""
+    out = []
+    for m in sorted(pd.to_datetime(months)):
+        if out and (m.year - out[-1][1].year) * 12 + m.month - out[-1][1].month == 1:
+            out[-1][1] = m
+        else:
+            out.append([m, m])
+    return ", ".join(f"{a:%b %Y}" if a == b else f"{a:%b %Y} – {b:%b %Y}" for a, b in out)
+
+
+tata = w[(w.symbol == "TATA") & w.measure.isin(MAIN["TATA"])]
+good = tata.status.isin(t.COUNTED).mean()
+c.page_header(
+    "quality", "Tata Motors: Data Quality",
+    "Where every number comes from and how far to trust it. Each month is read from the company's own filing and, "
+    "where possible, <b>checked against a second document</b> (the release a year later, Tata's SIAM (Society of "
+    "Indian Automobile Manufacturers) report, or printed quarter totals). Nothing is guessed: gaps stay gaps.",
+    icon="shield", eyebrow="Tata Motors · checks",
+    chips=[f"{len(docs):,} documents", f"Data built {t.last_load():%d %b %Y, %H:%M}"])
+
+k = st.columns(4)
+k[0].metric("Tata months usable", f"{good:.0%}", icon=":material/task_alt:",
+            help="Passenger (PV) and commercial (CV) vehicles, April 2015 onward")
+k[1].metric("Verified by 2+ documents", f"{(tata.status == 'verified').mean():.0%}", icon=":material/verified:")
+k[2].metric("Documents read", f"{(docs.status == 'ok').sum():,} of {len(docs):,}", icon=":material/description:",
+            help="The rest are scans without text, or files that are not sales tables")
+k[3].metric("Disagreements", f"{(w.status == 'conflict').sum()}", icon=":material/rule:",
+            help="Months where two documents differ (all companies); listed below")
+
+c.section("Tata at a glance", "Passenger (PV) and commercial (CV) vehicles, every month since April 2015", icon="shield")
+cols = st.columns([1, 2.2])
+with cols[0]:
+    st.html(c.ring(good, f"{good:.0%}", "months usable", c.GOOD, c.GRID))
+with cols[1]:
+    n = tata.status.value_counts()
+    st.html(c.status_bar([(t.STATUS[s].split(":")[0], int(n.get(s, 0)), t.STATUS_COLOR[s]) for s in ORDER]))
+    st.caption("Verified = two or more documents agree · Worked out = from printed totals (e.g. a quarter's total "
+               "minus its other two months) · Incomplete = a scanned row could not be read, so the value is too low "
+               "and is not used.")
+
+c.section("Every company", "Main measures only. Hover the bar segments for counts.", icon="list")
+for symbol, measures in MAIN.items():
+    g = w[(w.symbol == symbol) & w.measure.isin(measures)]
+    n = g.status.value_counts()
+    st.markdown(f"**{t.COMPANY[symbol]}** · " + ", ".join(t.LABEL.get(m, m.replace("_", " ")) for m in measures))
+    st.html(c.status_bar([(t.STATUS[s].split(":")[0], int(n.get(s, 0)), t.STATUS_COLOR[s]) for s in ORDER]))
+
+c.section("Gaps", "Months with no usable value, and why", icon="search")
+gaps = []
+for symbol, measures in MAIN.items():
+    for measure in measures:
+        g = w[(w.symbol == symbol) & (w.measure == measure)]
+        for status in ("missing", "incomplete"):
+            months = g[g.status == status].month
+            if len(months):
+                gaps.append({"Company": t.COMPANY[symbol], "Measure": t.LABEL.get(measure, measure.replace("_", " ")),
+                             "Why": t.STATUS[status], "Months": len(months), "When": ranges(months)})
+st.dataframe(pd.DataFrame(gaps), hide_index=True, width="stretch")
+st.caption("Most competitor gaps are 2015–2018 filings that are scanned images with no readable text. Hyundai "
+           "listed on the stock exchange in October 2024, so it has no filings before that.")
+
+c.section("Disagreements", "Months where two documents give different numbers. The first published value is "
+          "kept; the later one is usually the company correcting itself.", icon="search")
+conf = w[w.status == "conflict"].sort_values(["symbol", "month"])
+st.dataframe(pd.DataFrame({"Company": conf.symbol.map(t.COMPANY), "Month": conf.month.dt.strftime("%b %Y"),
+                           "Measure": conf.measure.map(lambda m: t.LABEL.get(m, m.replace("_", " "))),
+                           "Value kept": conf.units.map(c.fmt_int),
+                           "Readings": conf.readings.str.replace("release_ly", "release a year later")
+                                                    .str.replace("release", "own release")}),
+             hide_index=True, width="stretch")
+
+c.section("Documents read", "Every downloaded filing and what could be read from it", icon="table")
+kind = {"tata_sales_release": "Tata sales releases", "tata_siam_report": "Tata SIAM reports",
+        "competitor_release": "Competitor releases", "tata_results": "Tata quarterly results"}
+summary = docs.assign(kind=docs.kind.map(kind)).pivot_table(index="kind", columns="status", aggfunc="size",
+                                                             fill_value=0)
+summary.insert(0, "Total", summary.sum(axis=1))
+st.dataframe(summary.reset_index().rename(columns={"kind": "Documents"}), hide_index=True, width="stretch")
+st.caption("“scanned” / “no text” = an image without readable text · “no table” / “no sales table” = the file is "
+           "not a sales table (e.g. a product launch) · “production report” = Mahindra's production file, not used.")
