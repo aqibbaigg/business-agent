@@ -1,6 +1,7 @@
 """Tata Motors module: competitor release reading (unit tests) and the tata_market schema (db tests)."""
 import sys
 
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -14,6 +15,7 @@ try:
     ec = load_module("tata_motors/extract_competitors.py", "tata_extract_competitors")
     vc = load_module("tata_motors/verify_competitors.py", "tata_verify_competitors")
     ld = load_module("tata_motors/load_db.py", "tata_load_db")
+    fc = load_module("tata_motors/forecast.py", "tata_forecast")
 finally:
     sys.modules.pop("common")
     if _app_common is not None:
@@ -76,6 +78,36 @@ def test_prior_year_readings_move_back_one_year():
     assert vc.shift("2024-03", -1) == "2023-03"
 
 
+def _seasonal_series(level=1000.0, years=6):
+    months = pd.period_range("2020-01", periods=12 * years, freq="M")
+    factors = 1 + 0.2 * np.sin(2 * np.pi * (months.month - 1) / 12)
+    return pd.Series(level * factors, index=months)
+
+
+def test_same_month_last_year_repeats_last_year():
+    s = _seasonal_series()
+    assert np.allclose(fc.same_month_last_year(s, 12), s[-12:].values)
+
+
+def test_level_x_seasonality_reproduces_a_steady_seasonal_series():
+    s = _seasonal_series()
+    assert np.allclose(fc.level_x_seasonality(s, 12), s[-12:].values, rtol=0.02)
+
+
+def test_forecast_is_the_average_of_the_three_methods():
+    s = _seasonal_series() * np.linspace(1, 1.3, 72)                    # growing, seasonal
+    parts = [fc.same_month_last_year(s, 6), fc.exp_smoothing(s, 6), fc.level_x_seasonality(s, 6)]
+    assert np.allclose(fc.average_of_three(s, 6), np.mean(parts, axis=0))
+
+
+def test_ranges_are_symmetric_and_cover_80_percent():
+    rng = np.random.default_rng(0)
+    b = pd.DataFrame({"horizon_months": 3, "log_ratio": rng.normal(0.05, 0.1, 400), "band": "1-3"})
+    lo, hi = fc.ranges(b)[3]
+    assert lo * hi == pytest.approx(1)                                  # x/÷ the same factor
+    assert (b.log_ratio.abs() <= np.log(hi)).mean() == pytest.approx(0.8, abs=0.01)
+
+
 def test_every_loaded_measure_has_a_definition():
     if not (ld.EXTRACTED / "competitor_monthly.csv").exists():
         pytest.skip("Tata files not extracted on this machine")
@@ -128,6 +160,20 @@ class TestTataMarketSchema:
         assert (season.n == 12).all() and season.a.sub(1).abs().max() < 1e-9
         fy = self.sql("SELECT * FROM tata_market.analysis_fy_summary WHERE complete")
         assert (fy.months_counted == 12).all() and (fy.units == fy.units_in_counted_months).all()
+
+    def test_forecasts_are_consistent(self):
+        m = self.sql("SELECT * FROM tata_market.forecast_monthly", )
+        t = self.sql("SELECT * FROM tata_market.forecast_totals")
+        assert set(m.measure) == {"pv_domestic", "cv_domestic", "ev_total"}
+        assert (m.groupby("measure").size() == 12).all()
+        assert ((m.low <= m.forecast) & (m.forecast <= m.high)).all()
+        assert ((t.low <= t.forecast) & (t.forecast <= t.high)).all()
+        for x in t.itertuples():                                        # totals = the months they cover
+            months = m[(m.measure == x.measure) & (m.months_ahead <= x.horizon_months)]
+            assert abs(months.forecast.sum() - x.forecast) <= x.horizon_months
+        last = self.sql("SELECT MAX(month) AS m FROM tata_market.wholesale_monthly WHERE symbol = 'TATA' "
+                        "AND measure = 'pv_domestic' AND units IS NOT NULL").m.iloc[0]
+        assert (pd.to_datetime(m.made_from) == pd.Timestamp(last)).all()
 
     def test_tata_series_is_nearly_complete(self):
         s = self.sql("SELECT measure, status, COUNT(*) AS n FROM tata_market.wholesale_monthly "
