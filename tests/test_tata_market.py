@@ -18,6 +18,7 @@ try:
     vc = load_module("tata_motors/verify_competitors.py", "tata_verify_competitors")
     ld = load_module("tata_motors/load_db.py", "tata_load_db")
     fc = load_module("tata_motors/forecast.py", "tata_forecast")
+    vh = load_module("tata_motors/extract_vahan.py", "tata_extract_vahan")
 finally:
     sys.modules.pop("common")
     if _app_common is not None:
@@ -110,6 +111,60 @@ def test_ranges_are_symmetric_and_cover_80_percent():
     assert (b.log_ratio.abs() <= np.log(hi)).mean() == pytest.approx(0.8, abs=0.01)
 
 
+@pytest.mark.parametrize("maker, company", [
+    ("TATA MOTORS PASSENGER VEHICLES LTD", "Tata Motors"), ("TATA PASSENGER ELECTRIC MOBILITY LTD", "Tata Motors"),
+    ("TATA MOTORS LTD", "Tata Motors"), ("TATA ADVANCED SYSTEMS LTD", "TATA ADVANCED SYSTEMS LTD"),
+    ("MARUTI UDYOG LTD", "Maruti Suzuki"), ("MARUTI INDUSTRIES", "MARUTI INDUSTRIES"),
+    ("MAHINDRA ELECTRIC AUTOMOBILE LTD", "Mahindra"), ("SML MAHINDRA LTD", "SML Isuzu"),
+    ("MERCEDES -BENZ AG", "Mercedes-Benz"), ("JSW MG MOTOR INDIA PVT LTD", "MG (Morris Garages)"),
+    ("HONDA MOTORCYCLE AND SCOOTER INDIA (P) LTD", "HONDA MOTORCYCLE AND SCOOTER INDIA (P) LTD"),
+    ("JAGUAR LAND ROVER INDIA LIMITED", "Jaguar Land Rover"), ("VOLVO AUTO INDIA PVT LTD", "Volvo Cars"),
+])
+def test_vahan_makers_are_grouped_into_companies(maker, company):
+    assert vh.company_of(maker) == company
+
+
+def _vahan_report(path, year, rows, months=None):
+    """A report laid out like the VAHAN export: title, blank row, header, makers (months out of order)."""
+    import openpyxl
+    months = months or [f"{year}-Jun", f"{year + 1}-Mar", f"{year}-Apr", f"{year}-May"]
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.append([f"Category Group (Four Wheeler) Wise Maker and Month Wise Data for All State ({year}-{year + 1})"])
+    ws.append([])
+    ws.append(["Maker"] + months + ["Total"])
+    for maker, values, total in rows:
+        ws.append([maker] + values + [total])
+    wb.save(path)
+
+
+def test_vahan_report_is_read_from_its_title_and_checked(tmp_path, monkeypatch):
+    import os
+    monkeypatch.setattr(vh, "RAW_DIR", tmp_path)
+    f = tmp_path / "any name.xlsx"
+    _vahan_report(f, 2024, [("TATA MOTORS LTD", [5, 7, 3, 4], 19), ("KIA INDIA PRIVATE LIMITED", [1, 0, 2, 0], 9)])
+    os.utime(f, (1_800_000_000, 1_800_000_000))                    # saved in 2027: every month is over
+    rows, info = vh.read_file(f)
+    assert info["category_group"] == "Four Wheeler" and info["financial_year"] == "FY2024-25"
+    assert info["rows_not_adding_up"] == 1 and info["status"].startswith("check")   # Kia: 3 printed as 9
+    tata = {r["month"]: r["units"] for r in rows if r["company"] == "Tata Motors"}
+    assert tata == {"2024-06": 5, "2025-03": 7, "2024-04": 3, "2024-05": 4}
+    assert all(r["units"] > 0 for r in rows)                        # zero months are not stored
+
+
+def test_vahan_month_still_running_is_dropped(tmp_path, monkeypatch):
+    import os
+    from datetime import datetime
+    monkeypatch.setattr(vh, "RAW_DIR", tmp_path)
+    f = tmp_path / "current year.xlsx"
+    _vahan_report(f, 2026, [("TATA MOTORS LTD", [5, 0, 3, 4], 12)])
+    saved = datetime(2026, 6, 15).timestamp()                      # saved in June 2026: June is not over
+    os.utime(f, (saved, saved))
+    rows, info = vh.read_file(f)
+    assert sorted(r["month"] for r in rows) == ["2026-04", "2026-05"]
+    assert "Jun 2026" in info["note"] and info["months_kept"] == 2
+
+
 def test_every_loaded_measure_has_a_definition():
     if not (ld.EXTRACTED / "competitor_monthly.csv").exists():
         pytest.skip("Tata files not extracted on this machine")
@@ -176,6 +231,14 @@ class TestTataMarketSchema:
         last = self.sql("SELECT MAX(month) AS m FROM tata_market.wholesale_monthly WHERE symbol = 'TATA' "
                         "AND measure = 'pv_domestic' AND units IS NOT NULL").m.iloc[0]
         assert (pd.to_datetime(m.made_from) == pd.Timestamp(last)).all()
+
+    def test_registration_shares_add_up(self):
+        s = self.sql("SELECT category_group, period_type, period, SUM(share_pct) AS s "
+                     "FROM tata_market.analysis_registration_share GROUP BY 1, 2, 3")
+        assert s.empty or s.s.sub(100).abs().max() < 1e-6
+        files = self.sql("SELECT * FROM tata_market.vahan_files")
+        reg = self.sql("SELECT DISTINCT source_file FROM tata_market.registrations_monthly")
+        assert set(reg.source_file) <= set(files[files.status.isin(["ok", "check: rows don't add up"])].source_file)
 
     def test_tata_series_is_nearly_complete(self):
         s = self.sql("SELECT measure, status, COUNT(*) AS n FROM tata_market.wholesale_monthly "

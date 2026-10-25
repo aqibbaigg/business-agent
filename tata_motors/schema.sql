@@ -85,6 +85,30 @@ CREATE TABLE tata_market.source_documents (       -- every downloaded file and w
     PRIMARY KEY (kind, source_file)
 );
 
+CREATE TABLE tata_market.registrations_monthly (  -- VAHAN: vehicles registered by customers, every maker
+    category_group  TEXT NOT NULL,                -- VAHAN Category Group: Four Wheeler, Goods Vehicle, Bus ...
+    maker           TEXT NOT NULL,                -- as printed by VAHAN
+    company         TEXT NOT NULL,                -- grouped by extract_vahan.COMPANIES (else the maker itself)
+    month           DATE NOT NULL CHECK (EXTRACT(DAY FROM month) = 1),
+    units           INTEGER NOT NULL CHECK (units > 0),
+    source_file     TEXT NOT NULL,
+    PRIMARY KEY (category_group, maker, month)
+);
+
+CREATE TABLE tata_market.vahan_files (            -- every VAHAN report the user exported, and what was used
+    source_file         TEXT PRIMARY KEY,
+    category_group      TEXT,
+    financial_year      TEXT,
+    scope               TEXT,
+    status              TEXT NOT NULL,            -- ok / duplicate / check: rows don't add up / ...
+    makers              INTEGER,
+    months_kept         INTEGER,
+    rows_not_adding_up  INTEGER,
+    note                TEXT,
+    saved_at            TIMESTAMP,
+    sha256              TEXT
+);
+
 CREATE TABLE tata_market.load_runs (
     loaded_at    TIMESTAMP NOT NULL,
     table_name   TEXT NOT NULL,

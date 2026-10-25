@@ -94,3 +94,16 @@ summary.insert(0, "Total", summary.sum(axis=1))
 st.dataframe(summary.reset_index().rename(columns={"kind": "Documents"}), hide_index=True, width="stretch")
 st.caption("“scanned” / “no text” = an image without readable text · “no table” / “no sales table” = the file is "
            "not a sales table (e.g. a product launch) · “production report” = Mahindra's production file, not used.")
+
+c.section("VAHAN reports", "Registration reports exported by hand from VAHAN (government vehicle registration database): "
+          "what each file holds and whether it was used", icon="table")
+vf = t.sql(f"SELECT * FROM {t.SCHEMA}.vahan_files ORDER BY category_group, financial_year")
+if vf.empty:
+    st.caption("None exported yet.")
+else:
+    st.dataframe(pd.DataFrame({
+        "Group": vf.category_group, "Financial year": vf.financial_year, "Status": vf.status,
+        "Makers": vf.makers, "Months used": vf.months_kept, "Note": vf.note.fillna(""),
+        "File": vf.source_file.str.split(r"[\/]").str[-1]}), hide_index=True, width="stretch")
+    st.caption("Each file's year and group come from the title inside it. Every maker's months are checked against "
+               "its Total column; a month still running when the file was saved is not used.")

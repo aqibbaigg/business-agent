@@ -17,8 +17,8 @@ c.page_header(
     "profit", "Tata Motors: Market Share",
     "Tata against the competitors whose monthly sales are filed with the stock exchange. Shares are of "
     "<b>these companies' combined sales</b>, not the whole market: Kia, Toyota, MG (Morris Garages), Honda and "
-    "others don't file monthly numbers. Whole-market share comes with the VAHAN (government vehicle registration "
-    "database) downloads.",
+    "others don't file monthly numbers. For the whole market, see the registrations from VAHAN (government "
+    "vehicle registration database) further down.",
     icon="pie", eyebrow="Tata Motors · wholesale (factory → dealer)",
     chips=["Maruti Suzuki", "Mahindra (M&M)", "Hyundai", "Ashok Leyland", "VECV (Volvo Eicher)"])
 
@@ -73,6 +73,88 @@ st.caption("Measures compared: Tata, Maruti, Mahindra, Hyundai = passenger vehic
            "Leyland, VECV, Mahindra = commercial vehicles sold in India (VECV: Eicher trucks and buses; Mahindra: "
            "light commercial vehicles plus heavier trucks, a row it stopped printing in August 2025). "
            "Maruti's cars built for Toyota are left out.")
+
+# --- whole market: VAHAN registrations ------------------------------------------------------------------
+GROUPS = {"Four Wheeler": "Cars, SUVs and vans (Four Wheeler)", "Goods Vehicle": "Trucks and pickups (Goods Vehicle)",
+          "Bus": "Buses (Bus)"}
+reg = t.sql(f"SELECT * FROM {t.SCHEMA}.analysis_registration_share")
+c.section("Whole market: registrations by customers",
+          "From VAHAN (government vehicle registration database): every maker, including Kia, Toyota, MG and Honda. "
+          "Registrations come days to weeks after the dealer's wholesale.", icon="users")
+if reg.empty:
+    st.info("**No VAHAN reports loaded yet.** Export them from the VAHAN report site (Maker × Month wise, one financial "
+            "year and category group each), save them in the `vahan` folder and run the Tata pipeline.",
+            icon=":material/info:")
+else:
+    groups = [g for g in GROUPS if g in set(reg.category_group)] + sorted(set(reg.category_group) - set(GROUPS))
+    group = st.segmented_control("Vehicles", groups, default=groups[0], format_func=lambda g: GROUPS.get(g, g),
+                                 key="tata_vahan_group", label_visibility="collapsed") or groups[0]
+    r = reg[reg.category_group == group]
+    ry, rm = r[r.period_type == "fy"], r[r.period_type == "month"].assign(month=lambda x: pd.to_datetime(x.period))
+    if ry.empty:
+        st.info("No full financial year exported for this group yet: monthly shares below.", icon=":material/info:")
+        latest_y = None
+    else:
+        latest_y = ry.period.max()
+        y = ry[ry.period == latest_y].sort_values("units", ascending=False)
+        rank = list(y.company).index("Tata Motors") + 1 if "Tata Motors" in set(y.company) else None
+        tata_y = y[y.company == "Tata Motors"]
+        prev = ry[(ry.company == "Tata Motors") & (ry.period < latest_y)].sort_values("period")
+        k = st.columns(3)
+        k[0].metric(f"Tata's share, {latest_y}", f"{tata_y.share_pct.iloc[0]:.1f}%" if len(tata_y) else "—",
+                    icon=":material/pie_chart:", help=f"{latest_y} = financial year {t.fy_range(latest_y)}",
+                    delta=f"{tata_y.share_pct.iloc[0] - prev.share_pct.iloc[-1]:+.1f} points vs {prev.period.iloc[-1]}"
+                    if len(tata_y) and len(prev) else None)
+        k[1].metric(f"Tata's rank, {latest_y}", f"#{rank}" if rank else "—", icon=":material/emoji_events:")
+        k[2].metric(f"All registrations, {latest_y}", c.fmt_int(y.units.sum()), icon=":material/how_to_reg:")
+        top = y.head(10)
+        bars = pd.concat([top, pd.DataFrame([{"company": "All others", "units": y.units.iloc[10:].sum(),
+                                              "share_pct": y.share_pct.iloc[10:].sum()}])]).iloc[::-1]
+        cols = st.columns([1, 1.3])
+        fig = go.Figure(go.Bar(x=bars.share_pct, y=bars.company, orientation="h",
+                               marker_color=[c.BLUE if x == "Tata Motors" else c.AXIS for x in bars.company],
+                               text=[f"{v:.1f}%" for v in bars.share_pct], textposition="outside",
+                               customdata=[c.fmt_int(u) for u in bars.units],
+                               hovertemplate="%{y}: <b>%{x:.1f}%</b> (%{customdata} registered)<extra></extra>"))
+        with cols[0]:
+            t.show(c.label_room(c.style(fig, height=420, title=f"{latest_y} ({t.fy_range(latest_y)})"),
+                                bars.share_pct, pad=0.3), key=f"tata_vahan_bars_{group}")
+        tm = rm[rm.company == "Tata Motors"].sort_values("month")
+        fig = go.Figure(go.Scatter(x=tm.month, y=tm.share_pct, mode="lines+markers", line=dict(color=c.BLUE, width=2),
+                                   marker=dict(size=5), name="Tata Motors",
+                                   hovertemplate="%{x|%b %Y}: <b>%{y:.1f}%</b><extra></extra>"))
+        with cols[1]:
+            fig = c.style(fig, height=420, title="Tata's share of registrations, month by month",
+                          y_title="% of all registrations")
+            fig.update_layout(margin_r=36)                  # room for the last month's label
+            t.show(fig, key=f"tata_vahan_trend_{group}")
+    loaded = t.sql(f"SELECT financial_year FROM {t.SCHEMA}.vahan_files WHERE category_group = :g "
+                   "AND status IN ('ok', 'check: rows don''t add up') ORDER BY 1", {"g": group})
+    st.caption(f"Loaded for this group: {', '.join(loaded.financial_year) or '—'}. Tata = Tata Motors Passenger "
+               "Vehicles + Tata Passenger Electric Mobility (its electric vehicle company) + Tata Motors Ltd (the name "
+               "before the 2025 split). Jaguar Land Rover is counted separately.")
+
+    vs = t.sql(f"SELECT * FROM {t.SCHEMA}.analysis_registrations_vs_wholesale")
+    if len(vs):
+        c.section("Sent to dealers vs registered by customers",
+                  "Tata only. When wholesale is above registrations, dealers are adding vehicles to their stock; "
+                  "below, they are selling from it.", icon="activity")
+        seg = st.segmented_control("Segment", list(dict.fromkeys(vs.segment)), default=vs.segment.iloc[0],
+                                   format_func={"pv": "Passenger vehicles (PV)", "cv": "Commercial vehicles (CV)"}.get,
+                                   key="tata_vahan_vs", label_visibility="collapsed") or vs.segment.iloc[0]
+        v = vs[vs.segment == seg].assign(month=lambda x: pd.to_datetime(x.month)).sort_values("month")
+        fig = go.Figure()
+        fig.add_trace(go.Scatter(x=v.month, y=v.wholesale, mode="lines+markers", name="Wholesale (to dealers)",
+                                 line=dict(color=c.BLUE, width=2), hovertemplate="%{x|%b %Y}: <b>%{y:,}</b><extra>Wholesale</extra>"))
+        fig.add_trace(go.Scatter(x=v.month, y=v.registrations, mode="lines+markers", name="Registrations (customers)",
+                                 line=dict(color=c.ORANGE, width=2),
+                                 hovertemplate="%{x|%b %Y}: <b>%{y:,}</b><extra>Registrations</extra>"))
+        t.show(c.style(fig, height=360, legend=True, y_title="Vehicles per month"), key=f"tata_vahan_vs_{seg}")
+        added = v.wholesale_minus_registrations.sum()
+        st.caption(f"Over these {len(v)} months wholesale was {c.fmt_int(abs(added))} vehicles "
+                   f"{'above' if added >= 0 else 'below'} registrations ({100 * added / v.registrations.sum():+.1f}%). "
+                   "Commercial vehicles compare Goods Vehicle (+ Bus once exported) with Tata's commercial vehicle "
+                   "wholesale, which also includes passenger carriers.")
 
 # --- revenue per vehicle -----------------------------------------------------------------------------
 c.section("Revenue per vehicle", "Quarterly revenue of each business ÷ vehicles sold (India + exports), "

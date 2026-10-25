@@ -23,6 +23,7 @@ STEPS = [  # (script, reads downloaded files)
     ("extract_financials.py", True),
     ("extract_presentations.py", True),
     ("extract_competitors.py", True),
+    ("extract_vahan.py", True),
     ("verify_tata.py", False),
     ("verify_competitors.py", False),
     ("load_db.py", False),

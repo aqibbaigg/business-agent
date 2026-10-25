@@ -147,12 +147,28 @@ def documents():
     return pd.concat(parts, ignore_index=True)
 
 
+def registrations():
+    """VAHAN registrations and the list of exported files (empty until the user has exported any)."""
+    reg_cols = ["category_group", "maker", "company", "month", "units", "source_file"]
+    file_cols = ["source_file", "category_group", "financial_year", "scope", "status", "makers", "months_kept",
+                 "rows_not_adding_up", "note", "saved_at", "sha256"]
+    path, files = EXTRACTED / "vahan_registrations.csv", EXTRACTED / "vahan_files.csv"
+    reg = pd.read_csv(path) if path.exists() else pd.DataFrame(columns=reg_cols)
+    reg["month"] = pd.to_datetime(reg.month + "-01").dt.date if len(reg) else reg.month
+    f = pd.read_csv(files) if files.exists() else pd.DataFrame(columns=file_cols)
+    f["saved_at"] = pd.to_datetime(f.saved_at)
+    return reg[reg_cols], f[file_cols]
+
+
 def tables():
     companies = pd.DataFrame(COMPANIES, columns=["symbol", "company", "vehicles", "listed_from", "note"])
     companies["listed_from"] = pd.to_datetime(companies.listed_from).dt.date
     measures = pd.DataFrame([(s, m, d) for s, ms in MEASURES.items() for m, d in ms.items()],
                             columns=["symbol", "measure", "definition"])
     results = pd.read_csv(EXTRACTED / "financial_verified.csv")
+    reg, vahan_files = registrations()
+    def present(name):                                   # VAHAN files exist only once the user has exported reports
+        return [name] if (EXTRACTED / name).exists() else []
     return [  # (table, frame, input files): FK-safe order
         ("companies", companies, []),
         ("measures", measures, []),
@@ -162,6 +178,8 @@ def tables():
         ("financials_presentation", presentation(), ["presentation_financials.csv"]),
         ("source_documents", documents(), ["sales_files.csv", "competitor_files.csv", "financial_files.csv",
                                            "siam_files.csv"]),
+        ("registrations_monthly", reg, present("vahan_registrations.csv")),
+        ("vahan_files", vahan_files, present("vahan_files.csv")),
     ]
 
 

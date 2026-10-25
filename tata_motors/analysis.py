@@ -16,6 +16,10 @@ Tables written to tata_market (rebuilt each run, after load_db.py):
   analysis_seasonality         Tata PV / CV: each calendar month vs its 12-month centred average
   analysis_market_share        monthly and FY share per peer set (PV, PV incl. Hyundai, CV)
   analysis_revenue_per_vehicle quarterly PV / CV revenue (results, else presentation) per vehicle sold
+  analysis_registration_share  VAHAN (registrations by customers, EVERY maker): each company's share of its
+                               category group, per month and per full financial year (all 12 months exported)
+  analysis_registrations_vs_wholesale  Tata per month: registrations vs wholesale (PV: Four Wheeler; CV: Goods
+                               Vehicle + Bus); wholesale - registrations ~ vehicles added to dealer stock
 """
 
 import sys
@@ -149,10 +153,51 @@ def revenue_per_vehicle(w):
     return pd.DataFrame(rows).sort_values(["business", "quarter"])
 
 
+def registration_share():
+    cols = ["category_group", "period_type", "period", "company", "units", "group_units", "share_pct"]
+    r = read_sql(f"SELECT category_group, company, month, units FROM {SCHEMA}.registrations_monthly",
+                 parse_dates=["month"])
+    if r.empty:
+        return pd.DataFrame(columns=cols)
+    m = r.groupby(["category_group", "month", "company"], as_index=False).units.sum()
+    m["group_units"] = m.groupby(["category_group", "month"]).units.transform("sum")
+    m = m.assign(period_type="month", period=m.month.dt.strftime("%Y-%m"))
+    r["fy"] = r.month.map(fy_of)
+    full = r.groupby(["category_group", "fy"]).month.nunique()
+    full = set(full[full == 12].index)                       # a year only when all 12 months were exported
+    y = r.groupby(["category_group", "fy", "company"], as_index=False).units.sum()
+    y = y[[k in full for k in zip(y.category_group, y.fy)]]
+    y["group_units"] = y.groupby(["category_group", "fy"]).units.transform("sum")
+    y = y.assign(period_type="fy", period=y.fy)
+    out = pd.concat([m, y], ignore_index=True)
+    out["share_pct"] = 100 * out.units / out.group_units
+    return out[cols]
+
+
+def registrations_vs_wholesale(w):
+    cols = ["segment", "month", "registrations", "wholesale", "wholesale_minus_registrations"]
+    r = read_sql(f"SELECT category_group, month, units FROM {SCHEMA}.registrations_monthly "
+                 "WHERE company = 'Tata Motors'", parse_dates=["month"])
+    rows = []
+    for segment, groups, measure in (("pv", ["Four Wheeler"], "pv_domestic"), ("cv", ["Goods Vehicle", "Bus"], "cv_domestic")):
+        g = r[r.category_group.isin(groups)]
+        if g.empty:
+            continue
+        reg = g.groupby("month").units.sum()                 # CV: Goods Vehicle (+ Bus once exported)
+        whole = w[(w.symbol == "TATA") & (w.measure == measure) & w.counts].set_index("month").units
+        both = pd.concat([reg.rename("registrations"), whole.rename("wholesale")], axis=1, sort=True).dropna()
+        for month, x in both.iterrows():
+            rows.append({"segment": segment, "month": month.date(), "registrations": int(x.registrations),
+                         "wholesale": int(x.wholesale), "wholesale_minus_registrations": int(x.wholesale - x.registrations)})
+    return pd.DataFrame(rows, columns=cols)
+
+
 def main():
     w = monthly()
     out = {"analysis_fy_summary": fy_summary(w), "analysis_seasonality": seasonality(w),
-           "analysis_market_share": market_share(w), "analysis_revenue_per_vehicle": revenue_per_vehicle(w)}
+           "analysis_market_share": market_share(w), "analysis_revenue_per_vehicle": revenue_per_vehicle(w),
+           "analysis_registration_share": registration_share(),
+           "analysis_registrations_vs_wholesale": registrations_vs_wholesale(w)}
     with get_engine().begin() as conn:
         for name, df in out.items():
             df.to_sql(name, conn, schema=SCHEMA, if_exists="replace", index=False, method="multi", chunksize=2000)
