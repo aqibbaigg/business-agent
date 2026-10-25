@@ -75,10 +75,14 @@ def company_of(maker):
 def read_file(path):
     """(rows, info) for one exported report."""
     saved = datetime.fromtimestamp(path.stat().st_mtime)
-    info = {"source_file": str(path.relative_to(RAW_DIR)), "saved_at": saved.strftime("%Y-%m-%d %H:%M"),
+    shown = path.relative_to(RAW_DIR) if path.is_relative_to(RAW_DIR) else path.name   # also a file not filed yet
+    info = {"source_file": str(shown), "saved_at": saved.strftime("%Y-%m-%d %H:%M"),
             "sha256": sha256(path), "rows_not_adding_up": 0}
-    ws = openpyxl.load_workbook(path, read_only=True, data_only=True).worksheets[0]
-    cells = [list(r) for r in ws.iter_rows(values_only=True)]
+    wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
+    try:
+        cells = [list(r) for r in wb.worksheets[0].iter_rows(values_only=True)]
+    finally:
+        wb.close()                                   # read-only mode keeps the file open (Windows: can't be moved)
     title = next((str(c[0]) for c in cells[:5] if c and c[0] and TITLE.search(str(c[0]))), None)
     if not title:
         return [], {**info, "status": "not a maker x month report", "note": "title not recognised"}

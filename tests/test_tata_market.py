@@ -19,6 +19,8 @@ try:
     ld = load_module("tata_motors/load_db.py", "tata_load_db")
     fc = load_module("tata_motors/forecast.py", "tata_forecast")
     vh = load_module("tata_motors/extract_vahan.py", "tata_extract_vahan")
+    sys.modules["extract_vahan"] = vh                              # intake_vahan imports it by this name
+    iv = load_module("tata_motors/intake_vahan.py", "tata_intake_vahan")
 finally:
     sys.modules.pop("common")
     if _app_common is not None:
@@ -153,6 +155,15 @@ def test_vahan_report_is_read_from_its_title_and_checked(tmp_path, monkeypatch):
     tata = {r["month"]: r["units"] for r in rows if r["company"] == "Tata Motors"}
     assert tata == {"2024-06": 5, "2025-03": 7, "2024-04": 3, "2024-05": 4}
     assert all(r["units"] > 0 for r in rows)                        # zero months are not stored
+
+
+def test_vahan_intake_names_files_by_their_content(tmp_path, monkeypatch):
+    monkeypatch.setattr(vh, "RAW_DIR", tmp_path)
+    f = tmp_path / "maker_monthWise_2026_all_records (3).xlsx"
+    _vahan_report(f, 2019, [("TATA MOTORS LTD", [5, 7, 3, 4], 19)])
+    _, info = vh.read_file(f)                                       # a file outside the data folder reads too
+    assert iv.target_name(info) == "vahan_maker_month_FY2019-20_four_wheeler.xlsx"
+    f.rename(tmp_path / "moved.xlsx")                               # and is not left locked after reading
 
 
 def test_vahan_month_still_running_is_dropped(tmp_path, monkeypatch):
