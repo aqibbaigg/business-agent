@@ -68,6 +68,58 @@ with st.expander("Month-by-month table"):
     st.dataframe(table, hide_index=True, width="stretch")
 
 # --- accuracy ---------------------------------------------------------------------------------------------
+hs = t.sql(f"SELECT * FROM {t.SCHEMA}.forecast_health_summary WHERE measure = :m", {"m": choice})
+hh = t.sql(f"SELECT * FROM {t.SCHEMA}.forecast_health WHERE measure = :m ORDER BY month", {"m": choice})
+if len(hs) and len(hh):
+    x = hs.iloc[0]
+    hh["month"] = pd.to_datetime(hh.month)
+    c.section("Is the forecast still on track?", "Every month, the forecast made one month earlier against what really "
+              "happened, judged against the method's usual one-month error", icon="health")
+    badge = {"on track": ":green-badge[:material/check_circle: On track]",
+             "watch": ":orange-badge[:material/visibility: Watch]",
+             "problem": ":red-badge[:material/error: Problem]"}[x.status]
+    why = []
+    if isinstance(x.one_way, str):                              # an empty value comes back as NaN
+        why.append(f"the last {int(x.months_recent)} forecasts were all **{x.one_way}**")
+    if x.avg_error_recent > 1.5 * x.typical_error:
+        why.append(f"recent errors are {x.avg_error_recent / x.typical_error:.1f}× the usual")
+    if x.inside_recent < x.months_recent / 2:
+        why.append("most recent months fell outside the range")
+    st.markdown(f"{badge} &nbsp; " + ("; ".join(why).capitalize() + "." if why else
+                                       "Recent errors are within the usual size and in both directions."))
+    last_m = pd.Timestamp(x.last_month)
+    k = st.columns(3)
+    k[0].metric(f"Error in {last_m:%B %Y}", f"{x.last_error_pct:+.1f}%", icon=":material/target:",
+                help="Forecast made one month earlier, against what happened. Negative = the forecast was too low.")
+    k[1].metric(f"Average error, last {int(x.months_recent)} months", f"{x.avg_error_recent:.1f}%",
+                icon=":material/monitoring:",
+                help="Average size of the miss, either direction. Usual = the method's one-month error since Sep 2023.")
+    k[1].caption(f"Usual: {x.typical_error:.1f}%")
+    k[2].metric("Inside the 80% range", f"{int(x.inside_recent)} of {int(x.months_recent)} months",
+                icon=":material/fact_check:", help="About 4 in 5 months should land inside the range")
+    recent = hh[hh.month >= hh.month.max() - pd.DateOffset(months=23)]
+    fig = go.Figure()
+    fig.add_trace(go.Scatter(x=list(recent.month) + list(recent.month[::-1]),
+                             y=list(recent.high) + list(recent.low[::-1]), fill="toself",
+                             fillcolor="rgba(235, 104, 52, 0.15)", line=dict(width=0), name="80% range", hoverinfo="skip"))
+    fig.add_trace(go.Scatter(x=recent.month, y=recent.actual, mode="lines+markers", name="Actual",
+                             line=dict(color=c.BLUE, width=2), hovertemplate="%{x|%b %Y}: <b>%{y:,}</b><extra>Actual</extra>"))
+    for source, symbol in (("replay", "circle-open"), ("live", "circle")):
+        r = recent[recent.source == source]
+        if len(r):
+            fig.add_trace(go.Scatter(x=r.month, y=r.forecast, mode="markers", name=f"Forecast one month earlier ({source})",
+                                     marker=dict(color=c.ORANGE, size=9, symbol=symbol, line=dict(width=2)),
+                                     customdata=r.error_pct,
+                                     hovertemplate="%{x|%b %Y}: <b>%{y:,.0f}</b> (%{customdata:+.1f}%)<extra>Forecast</extra>"))
+    fig = c.style(fig, height=360, legend=True, y_title="Vehicles per month")
+    fig.update_layout(margin_r=36)                          # room for the last month's label
+    t.show(fig, key=f"tata_fc_health_{choice}")
+    st.caption(f"Live = the forecast as the app published it (logged from now on: {int(x.live_months)} month(s) so far). "
+               "Replay = the same method run as if standing one month earlier, used until enough live months exist; "
+               "its range is sized from the same past errors, so it flatters the range a little. Status: watch when "
+               "recent errors are over 1.5× the usual, or all in one direction, or mostly outside the range; problem "
+               "over 2×.")
+
 c.section("How accurate is this?", "Tested by replaying the past: from each month since Sep 2023, forecast the "
           "next months and compare with what really happened", icon="stats")
 b = bt[bt.measure == choice]

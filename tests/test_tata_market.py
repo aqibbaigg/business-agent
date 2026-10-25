@@ -341,6 +341,20 @@ class TestTataMarketSchema:
         assert recent.vs_total_pct.sub(100).abs().max() < 0.1      # the model rows are a split of verified totals
         assert (m.family != "Other").all()
 
+    def test_forecast_health_is_consistent(self):
+        h = self.sql("SELECT * FROM tata_market.forecast_health")
+        hs = self.sql("SELECT * FROM tata_market.forecast_health_summary")
+        assert set(hs.measure) == {"pv_domestic", "cv_domestic", "ev_total"}
+        assert hs.status.isin(["on track", "watch", "problem"]).all()
+        assert ((h.low <= h.forecast) & (h.forecast <= h.high)).all()
+        assert (h.inside_range == ((h.low <= h.actual) & (h.actual <= h.high))).all()
+        last = self.sql("SELECT MAX(month) AS m FROM tata_market.wholesale_monthly WHERE symbol = 'TATA' "
+                        "AND measure = 'pv_domestic' AND units IS NOT NULL").m.iloc[0]
+        assert pd.Timestamp(h[h.measure == "pv_domestic"].month.max()) == pd.Timestamp(last)   # up to the last month
+        for x in hs.itertuples():                                       # the rules on the page
+            if isinstance(x.one_way, str) or x.avg_error_recent > 1.5 * x.typical_error:   # NULL comes back as NaN
+                assert x.status != "on track"
+
     def test_tata_series_is_nearly_complete(self):
         s = self.sql("SELECT measure, status, COUNT(*) AS n FROM tata_market.wholesale_monthly "
                      "WHERE symbol = 'TATA' AND measure IN ('pv_domestic', 'cv_domestic') GROUP BY 1, 2")

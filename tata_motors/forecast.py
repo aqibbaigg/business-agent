@@ -25,6 +25,13 @@ them; kept as a reminder that one-off policy changes are not predictable.
 Tables written to tata_market (rebuilt each run, after analysis.py):
   forecast_monthly    measure, month, forecast, low, high (80%), months_ahead, made_from (last actual month)
   forecast_totals     measure, horizon_months, first_month, last_month, forecast, low, high
+  forecast_health     measure, month, forecast made one month earlier, low, high, actual, error_pct, inside_range,
+                      source: 'live' (from forecast_log.csv, as first published) or 'replay' (the back-test start one
+                      month earlier: the same method, run as if standing then; used until live months exist)
+  forecast_health_summary  measure, status (on track / watch / problem), last month's error, average error of the
+                      last 6 months against the method's usual one-month error (watch above 1.5x, problem above 2x),
+                      months inside the range, one_way = 'too low' / 'too high' when all 6 errors point the same way
+                      (also 'watch': a forecast that keeps missing in one direction needs a look)
   forecast_backtest   measure, method, horizon_months, start_months, avg_error_pct, bias_pct, worst_error_pct,
                       range_pct (± width of the 80% range), range_hit_pct (method 'average of three' only)
 """
@@ -38,7 +45,7 @@ import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 from statsmodels.tsa.holtwinters import ExponentialSmoothing  # noqa: E402
 
-import common  # noqa: E402,F401  (business_agent on sys.path, .env loaded)
+from common import RAW_DIR  # noqa: E402  (also puts business_agent on sys.path and loads .env)
 from db import get_engine, read_sql  # noqa: E402
 
 SCHEMA = "tata_market"
@@ -51,6 +58,9 @@ POST_COVID = pd.Period("2021-07", "M")
 COVID = (pd.Period("2020-03", "M"), pd.Period("2021-06", "M"))
 BANDS = {1: "1-3", 2: "1-3", 3: "1-3", 4: "4-6", 5: "4-6", 6: "4-6", 7: "7-9", 8: "7-9", 9: "7-9"}
 COVERAGE = 0.80
+LOG = RAW_DIR / "extracted" / "forecast_log.csv"     # every forecast as first published (survives database rebuilds)
+RECENT = 6                                          # months the health check looks at
+WATCH, PROBLEM = 1.5, 2.0                           # x the usual one-month error
 
 
 def series(measure):
@@ -103,7 +113,7 @@ METHODS = {"average of three": average_of_three, "same month last year": same_mo
 def backtest(s):
     """One row per method, start month and horizon (totals), plus single-month rows (horizon_months 0)."""
     filled, rows = fill(s), []
-    for origin in pd.period_range(FIRST_ORIGIN, s.index[-1] - HORIZONS[0], freq="M"):
+    for origin in pd.period_range(FIRST_ORIGIN, s.index[-1] - 1, freq="M"):   # totals only where all their months exist
         train = filled[:origin]
         for name, method in METHODS.items():
             pred = method(train, 12)
@@ -146,6 +156,53 @@ def range_hit(b):
     return hits
 
 
+def update_log(monthly):
+    """Add this run's forecasts to the log; a month already forecast from the same last month keeps its first value."""
+    new = monthly.assign(logged_at=pd.Timestamp.now().floor("s"))
+    for col in ("month", "made_from"):
+        new[col] = pd.to_datetime(new[col]).dt.strftime("%Y-%m")
+    log = pd.concat([pd.read_csv(LOG), new], ignore_index=True) if LOG.exists() else new
+    log = log.drop_duplicates(["measure", "made_from", "month"], keep="first")
+    log.to_csv(LOG, index=False)
+    return log
+
+
+def health(measure, s, b, mult, log):
+    """One-month-ahead forecasts against what happened: live from the log, else replayed from the back-test."""
+    one = b[(b.method == "average of three") & (b.horizon_months == 0) & (b.months_ahead == 1)]
+    lo, hi = mult["1-3"]
+    rows = {}
+    for x in one.itertuples():
+        m = x.origin + 1
+        rows[m] = {"forecast": x.forecast, "low": x.forecast * lo, "high": x.forecast * hi, "source": "replay"}
+    live = log[(log.measure == measure) & (log.months_ahead == 1)]
+    for x in live.itertuples():
+        rows[pd.Period(x.month, "M")] = {"forecast": x.forecast, "low": x.low, "high": x.high, "source": "live"}
+    out = []
+    for m, r in sorted(rows.items()):
+        actual = s.get(m)
+        if actual is None or pd.isna(actual) or actual <= 0:
+            continue
+        out.append({"measure": measure, "month": m.to_timestamp().date(), **r, "actual": actual,
+                    "error_pct": 100 * (r["forecast"] - actual) / actual,
+                    "inside_range": bool(r["low"] <= actual <= r["high"])})
+    h = pd.DataFrame(out)
+    typical = one.error_pct.abs().mean()
+    recent = h.tail(RECENT)
+    avg, inside = recent.error_pct.abs().mean(), int(recent.inside_range.sum())
+    status = "on track" if avg <= WATCH * typical else ("watch" if avg <= PROBLEM * typical else "problem")
+    signs = set(recent.error_pct.gt(0))
+    one_way = ("too high" if True in signs else "too low") if len(signs) == 1 and len(recent) == RECENT else None
+    if status == "on track" and (inside < len(recent) / 2 or one_way):
+        status = "watch"                                   # fine on average, but often outside the range or one-sided
+    last = h.iloc[-1]
+    summary = pd.DataFrame([{"measure": measure, "status": status, "last_month": last.month,
+                             "last_error_pct": last.error_pct, "avg_error_recent": avg, "typical_error": typical,
+                             "inside_recent": inside, "months_recent": len(recent), "one_way": one_way,
+                             "live_months": int((h.source == "live").sum())}])
+    return h, summary
+
+
 def run(measure):
     s = series(measure)
     b = backtest(s)
@@ -175,14 +232,18 @@ def run(measure):
     for col in ("forecast", "low", "high"):
         monthly[col] = monthly[col].round()
         totals[col] = totals[col].round()
-    return monthly.drop(columns="band"), totals, summary
+    monthly = monthly.drop(columns="band")
+    h, hs = health(measure, s, b, mult, update_log(monthly))
+    return monthly, totals, summary, h, hs
 
 
 def main():
     parts = [run(m) for m in MEASURES]
     out = {"forecast_monthly": pd.concat([p[0] for p in parts], ignore_index=True),
            "forecast_totals": pd.concat([p[1] for p in parts], ignore_index=True),
-           "forecast_backtest": pd.concat([p[2] for p in parts], ignore_index=True)}
+           "forecast_backtest": pd.concat([p[2] for p in parts], ignore_index=True),
+           "forecast_health": pd.concat([p[3] for p in parts], ignore_index=True),
+           "forecast_health_summary": pd.concat([p[4] for p in parts], ignore_index=True)}
     with get_engine().begin() as conn:
         for name, df in out.items():
             df.to_sql(name, conn, schema=SCHEMA, if_exists="replace", index=False)
