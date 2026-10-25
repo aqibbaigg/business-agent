@@ -25,6 +25,10 @@ finally:
     sys.modules.pop("common")
     if _app_common is not None:
         sys.modules["common"] = _app_common
+    # each Tata script put its folder first on sys.path: move it last, so the app's `import common` (AppTest)
+    # finds app/common.py and not tata_motors/common.py
+    _tata_dir = str(ROOT / "tata_motors")
+    sys.path[:] = [x for x in sys.path if x != _tata_dir] + [_tata_dir]
 
 
 def test_growth_check_confirms_or_swaps_the_column_order():
@@ -315,8 +319,8 @@ def test_whole_market_year_slider():
     slider.set_value(years[0]).run()                                  # the first year has no year before it
     share = next(m for m in at.metric if m.label.startswith("Tata's share, FY") and m.label.endswith(years[0][:4]))
     assert not share.delta
-    last = at.select_slider(key=f"tata_vahan_year_{group}").options[-1]
-    at.select_slider(key=f"tata_vahan_year_{group}").set_value(last).run()
+    last = at.select_slider(key=f"tata_vahan_year_{group}").options[-1]       # options = shown labels
+    at.select_slider(key=f"tata_vahan_year_{group}").set_value(last.split()[0]).run()   # set_value takes "FY27"
     assert not at.exception, [e.message for e in at.exception]
     share = [m for m in at.metric if m.label.startswith(f"Tata's share, {last[:4]}")]
     assert share and ("same months" in share[0].delta or "so far" not in last)   # a part-year compares like months
