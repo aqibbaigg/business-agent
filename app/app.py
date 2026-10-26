@@ -50,7 +50,7 @@ pages = {
         st.Page("views/tata_quality.py", title="Data Quality", icon=":material/fact_check:"),
     ],
 }
-nav = st.navigation(pages)
+nav = st.navigation(pages, expanded=True)        # every page listed: with 13 pages Streamlit would hide some ("View 3 more")
 
 job = c.job_state()
 with st.sidebar:
