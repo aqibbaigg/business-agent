@@ -1,4 +1,5 @@
 import importlib
+from pathlib import Path
 
 import pandas as pd
 import streamlit as st
@@ -108,6 +109,7 @@ else:
     st.dataframe(pd.DataFrame({
         "Group": vf.category_group, "Financial year": vf.financial_year, "Status": vf.status,
         "Makers": vf.makers, "Months used": vf.months_kept, "Note": vf.note.fillna(""),
-        "File": vf.source_file.str.split(r"[\/]").str[-1]}), hide_index=True, width="stretch")
+        "File": [Path(f.replace("\\", "/")).name for f in vf.source_file]}), hide_index=True, width="stretch",
+                 height=36 * (len(vf) + 1) + 3)                       # every file, no inner scrolling
     st.caption("Each file's year and group come from the title inside it. Every maker's months are checked against "
                "its Total column; a month still running when the file was saved is not used.")
