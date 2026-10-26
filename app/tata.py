@@ -69,6 +69,17 @@ def fy_range(fy):
     return f"Apr {y - 1} – Mar {y}"
 
 
+def quarter_start(p):
+    """'FY27-Q2' -> Timestamp('2026-07-01') (FY = April to March)."""
+    return pd.Timestamp(int(p[2:4]) + 1999, 4, 1) + pd.DateOffset(months=3 * (int(p[-1]) - 1))
+
+
+def quarter_text(p):
+    """'FY27-Q2' -> 'Jul–Sep 2026'."""
+    start = quarter_start(p)
+    return f"{start:%b}–{start + pd.DateOffset(months=2):%b %Y}"
+
+
 def pct(x, signed=True):
     if x is None or pd.isna(x):
         return "—"

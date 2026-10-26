@@ -62,13 +62,16 @@ CREATE TABLE tata_market.financials_results (     -- quarterly results: segment 
     PRIMARY KEY (symbol, quarter, section, segment)
 );
 
-CREATE TABLE tata_market.financials_presentation (   -- investor presentations, 'Group Financials' slide
+CREATE TABLE tata_market.financials_presentation (   -- investor presentations: 'Group Financials' slide (Tata
+                                                     -- Motors until the Oct 2025 split) + TMCV 'P&L Details'
     quarter        TEXT NOT NULL,
-    business       TEXT NOT NULL CHECK (business IN ('jlr', 'cv', 'pv', 'others', 'consolidated')),
+    business       TEXT NOT NULL CHECK (business IN ('jlr', 'cv', 'pv', 'others', 'consolidated',
+                                                     'cv_standalone', 'cv_consolidated')),   -- the two TMCV bases
     measure        TEXT NOT NULL CHECK (measure IN ('revenue', 'ebitda', 'ebit', 'pbt_bei')),
     value_crore    NUMERIC NOT NULL,               -- as first reported (the quarter's own presentation)
     restated_crore NUMERIC,                        -- a later presentation's different value, if any
-    adds_up        BOOLEAN NOT NULL,               -- businesses add up to consolidated on that slide
+    adds_up        BOOLEAN NOT NULL,               -- the slide's arithmetic: businesses add up to consolidated
+                                                   -- (Group Financials) / EBITDA + depreciation (+ associates) = EBIT
     source_file    TEXT NOT NULL,
     PRIMARY KEY (quarter, business, measure)
 );

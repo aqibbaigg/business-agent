@@ -27,6 +27,11 @@ Tables written to tata_market (rebuilt each run, after load_db.py):
                                quarterly since; months added up into quarters), per quarter and per financial year, with
                                each family's share of its segment; 'complete' = every month / quarter of the period read;
                                'vs_total_pct' = model rows / Tata's verified total (100 = nothing unreadable)
+  analysis_financials          per quarter and business (investor presentations, as first reported): revenue, EBITDA,
+                               EBIT, PBT (bei), margins, growth on the same quarter a year earlier (same business and
+                               basis), whether a later deck restated it, and the official results' revenue to compare.
+                               CV has two bases after the Oct 2025 split: 'cv' (CV segment, as before) and
+                               'cv_standalone' (TMCV standalone incl. the Tata Cummins joint operation)
 """
 
 import sys
@@ -158,6 +163,36 @@ def revenue_per_vehicle(w):
                      "units_basis": "domestic + exports" if exports_known else "domestic only",
                      "revenue_per_vehicle_lakh": x.value_crore * 100 / units})
     return pd.DataFrame(rows).sort_values(["business", "quarter"])
+
+
+def previous_year(quarter):
+    """'FY26-Q2' -> 'FY25-Q2' (the same quarter a year earlier)."""
+    return f"FY{int(quarter[2:4]) - 1:02d}{quarter[4:]}"
+
+
+def financials():
+    p = read_sql(f"SELECT quarter, business, measure, value_crore, restated_crore, source_file "
+                 f"FROM {SCHEMA}.financials_presentation")
+    key = ["business", "quarter"]
+    v = p.pivot_table(index=key, columns="measure", values="value_crore", aggfunc="first")
+    v = v.reindex(columns=["revenue", "ebitda", "ebit", "pbt_bei"]).astype(float)
+    v.columns = [f"{c}_crore" for c in v.columns]
+    d = v.reset_index()
+    info = p.groupby(key).agg(restated=("restated_crore", lambda s: bool(s.notna().any())),
+                              source_file=("source_file", "first")).reset_index()
+    d = d.merge(info, on=key)
+    d["ebitda_margin_pct"] = 100 * d.ebitda_crore / d.revenue_crore
+    d["ebit_margin_pct"] = 100 * d.ebit_crore / d.revenue_crore
+    before = d.set_index(key)
+    prev = [(b, previous_year(q)) for b, q in zip(d.business, d.quarter)]
+    d["revenue_yoy_pct"] = [100 * (r / before.revenue_crore.get(k) - 1) if k in before.index else np.nan
+                            for r, k in zip(d.revenue_crore, prev)]
+    d["ebitda_margin_change_pts"] = [m - before.ebitda_margin_pct.get(k) if k in before.index else np.nan
+                                     for m, k in zip(d.ebitda_margin_pct, prev)]
+    res = read_sql(f"SELECT quarter, segment AS business, value_crore AS results_revenue_crore "
+                   f"FROM {SCHEMA}.financials_results WHERE section = 'revenue' AND segment IN ('pv', 'cv', 'jlr')")
+    d = d.merge(res.drop_duplicates(key), on=key, how="left")
+    return d.sort_values(key).reset_index(drop=True)
 
 
 def registration_share():
@@ -323,6 +358,7 @@ def main():
            "analysis_registrations_vs_wholesale": registrations_vs_wholesale(w)}
     out["analysis_dealer_stock"] = dealer_stock(out["analysis_registrations_vs_wholesale"])
     out["analysis_model_mix"] = model_mix(w)
+    out["analysis_financials"] = financials()
     with get_engine().begin() as conn:
         for name, df in out.items():
             df.to_sql(name, conn, schema=SCHEMA, if_exists="replace", index=False, method="multi", chunksize=2000)

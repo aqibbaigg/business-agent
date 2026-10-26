@@ -31,14 +31,7 @@ seg = st.segmented_control("Segment", list(SEGMENTS), default="PV", format_func=
 m = mix[mix.segment == seg]
 q = m[(m.period_type == "quarter") & m.complete].copy()
 y = m[m.period_type == "fy"].copy()
-
-
-def quarter_text(p):
-    """'FY27-Q2' -> 'Jul–Sep 2026'."""
-    fy, n = int(p[2:4]) + 2000, int(p[-1])
-    start = pd.Timestamp(fy - 1, 4, 1) + pd.DateOffset(months=3 * (n - 1))
-    return f"{start:%b}–{start + pd.DateOffset(months=2):%b %Y}"
-
+quarter_text = t.quarter_text
 
 # --- latest quarter ---------------------------------------------------------------------------------------
 latest = q.period.max()
@@ -79,7 +72,7 @@ shown = [f for f in families if y[y.family == f].share_pct.max() >= 2]   # a fam
 cols = 3
 rows = math.ceil(len(shown) / cols)
 fig = make_subplots(rows=rows, cols=cols, subplot_titles=shown, vertical_spacing=0.16, horizontal_spacing=0.05)
-q["start"] = [pd.Timestamp(int(p[2:4]) + 1999, 4, 1) + pd.DateOffset(months=3 * (int(p[-1]) - 1)) for p in q.period]
+q["start"] = q.period.map(t.quarter_start)
 for i, fam in enumerate(shown):
     f = q[q.family == fam].sort_values("start")
     fig.add_trace(go.Scatter(x=f.start, y=f.share_pct, mode="lines", line=dict(color=c.BLUE, width=2),

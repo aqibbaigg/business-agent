@@ -21,6 +21,7 @@ try:
     vh = load_module("tata_motors/extract_vahan.py", "tata_extract_vahan")
     sys.modules["extract_vahan"] = vh                              # intake_vahan imports it by this name
     iv = load_module("tata_motors/intake_vahan.py", "tata_intake_vahan")
+    ep = load_module("tata_motors/extract_presentations.py", "tata_extract_presentations")
 finally:
     sys.modules.pop("common")
     if _app_common is not None:
@@ -250,6 +251,49 @@ def test_quarter_of_month():
     assert [an.quarter_of_month(m) for m in ("2019-04", "2019-06", "2019-07", "2020-01", "2020-03")] ==         ["FY20-Q1", "FY20-Q1", "FY20-Q2", "FY20-Q4", "FY20-Q4"]
 
 
+def test_quarter_labels():
+    sys.path.insert(0, str(ROOT_APP))
+    import tata
+    assert _analysis_module().previous_year("FY26-Q2") == "FY25-Q2"
+    assert tata.quarter_text("FY27-Q2") == "Jul–Sep 2026" and tata.quarter_text("FY26-Q4") == "Jan–Mar 2026"
+    assert tata.quarter_start("FY26-Q4") == pd.Timestamp("2026-01-01")
+
+
+# a TMCV 'P&L Details' slide as pymupdf reads it (Nov 2025 deck): three quarters, then H1 and change columns
+PL_SLIDE = ("Copyright, Confidential c 20 P&L Details Commercial Vehicles Segment Q2 FY25 Q1 FY26 Q2 FY26 H1 FY25 "
+            "H1 FY26 Q2 vs Q2 YoY Q2 vs Q1 QoQ H1 vs H1 YoY Revenue from operations 17,237 17,008 18,370 35,073 "
+            "35,378 1,133 1,362 306 Grant income / incentives 40 90 81 89 171 41 (8) 82 EBITDA 1,840 2,075 2,235 "
+            "3,927 4,311 395 160 384 Depreciation and amortization (503) (421) (432) (987) (854) 71 (11) 134 "
+            "Profit / (loss) from equity accounted investees & deferral income - - - - - - - - EBIT 1,337 1,654 "
+            "1,803 2,939 3,457 466 149 518 Other income (excl. grant income) 120 46 (42) 201 4 (162) (89) (197) "
+            "PBT (bei) 1,225 1,632 1,694 2,728 3,326 469 62 598 EBITDA Margin 10.7% 12.2% 12.2% 11.2% 12.2%")
+
+
+def test_tmcv_slide_keeps_only_the_quarter_columns():
+    got = pd.DataFrame(ep.read_pl_page(PL_SLIDE), columns=["quarter", "business", "measure", "value", "adds_up"])
+    assert set(got.quarter) == {"FY25-Q2", "FY26-Q1", "FY26-Q2"}           # H1 and YoY / QoQ columns left out
+    assert (got.business == "cv").all() and got.adds_up.all() and len(got) == 12
+    v = got.set_index(["quarter", "measure"]).value
+    assert (v["FY26-Q2", "revenue"], v["FY26-Q2", "ebit"], v["FY25-Q2", "pbt_bei"]) == (18370, 1803, 1225)
+
+
+def test_tmcv_slide_checks_its_own_arithmetic():
+    got = {(q, m): ok for q, _, m, _, ok in ep.read_pl_page(PL_SLIDE.replace("EBIT 1,337", "EBIT 1,437"))}
+    assert not got["FY25-Q2", "ebit"] and got["FY26-Q1", "ebit"]          # EBITDA + depreciation != EBIT
+
+
+def test_tmcv_new_basis_and_image_only_slides():
+    standalone = ("P&L Details Standalone including Joint operations Tata Cummins|INDAS | ₹ Cr Particulars Q1 FY26 "
+                  "Q4 FY26 Q1 FY27 Q1 vs Q1 YoY Revenue from operations 15,682 24,451 19,329 3,647 EBITDA 1,933 "
+                  "3,404 2,263 330 Depreciation and amortization (423) (449) (447) (24) EBIT 1,510 2,955 1,816 306 "
+                  "PBT (bei) 1,635 2,970 2,057 422")
+    got = ep.read_pl_page(standalone)
+    assert {b for _, b, *_ in got} == {"cv_standalone"} and len(got) == 12 and all(ok for *_, ok in got)
+    # May 2026 deck: the CV-segment slide's table is a picture, only its heading is text
+    assert ep.read_pl_page("P&L Details Commercial Vehicles Segment Commercial Vehicles segment includes TML") is None
+    assert ep.read_pl_page("Q3: Revenue ₹21.5K Cr, EBITDA 12.7%") is None
+
+
 @pytest.mark.parametrize("n, text", [(1, "1st"), (2, "2nd"), (3, "3rd"), (4, "4th"), (11, "11th"), (12, "12th"),
                                      (13, "13th"), (21, "21st"), (22, "22nd")])
 def test_ordinal(n, text):
@@ -355,6 +399,26 @@ class TestTataMarketSchema:
             if isinstance(x.one_way, str) or x.avg_error_recent > 1.5 * x.typical_error:   # NULL comes back as NaN
                 assert x.status != "on track"
 
+    def test_financials_are_consistent(self):
+        p = self.sql("SELECT * FROM tata_market.financials_presentation")
+        f = self.sql("SELECT * FROM tata_market.analysis_financials")
+        assert p.adds_up.all()                                       # every slide's own arithmetic holds
+        assert {"pv", "cv", "jlr", "cv_standalone"} <= set(f.business)
+        assert np.allclose(f.ebitda_margin_pct, 100 * f.ebitda_crore / f.revenue_crore, equal_nan=True)
+        x = f.set_index(["business", "quarter"])
+        assert x.revenue_yoy_pct["pv", "FY26-Q4"] == pytest.approx(
+            100 * (x.revenue_crore["pv", "FY26-Q4"] / x.revenue_crore["pv", "FY25-Q4"] - 1))
+        # revenue agrees with the official results tables, except Apr-Jun 2021 (the only readable deck is a year
+        # later, on the segments Tata revised in January 2022)
+        both = f[f.results_revenue_crore.notna()]
+        off = both[(both.revenue_crore / both.results_revenue_crore - 1).abs() > 0.005]
+        assert len(both) >= 30 and set(off.quarter) <= {"FY22-Q1"}
+        # TMCV's CV-segment slide continues the old CV column: Apr-Jun 2025 was printed by both, alike
+        q = p[(p.business == "cv") & (p.quarter == "FY26-Q1") & (p.measure == "revenue")]
+        assert len(q) == 1 and q.restated_crore.isna().all()
+        assert "FY26-Q3" in set(f[f.business == "cv"].quarter)        # after the split, on the segment basis
+        assert f[f.business == "cv_standalone"].quarter.max() >= f[f.business == "pv"].quarter.max()
+
     def test_tata_series_is_nearly_complete(self):
         s = self.sql("SELECT measure, status, COUNT(*) AS n FROM tata_market.wholesale_monthly "
                      "WHERE symbol = 'TATA' AND measure IN ('pv_domestic', 'cv_domestic') GROUP BY 1, 2")
@@ -370,7 +434,8 @@ class TestTataMarketSchema:
 
 @pytest.mark.db
 @pytest.mark.slow
-@pytest.mark.parametrize("page", ["tata_sales", "tata_market", "tata_models", "tata_forecast", "tata_quality"])
+@pytest.mark.parametrize("page", ["tata_sales", "tata_market", "tata_models", "tata_financials", "tata_forecast",
+                                  "tata_quality"])
 def test_tata_page_runs_without_errors(page):
     from streamlit.testing.v1 import AppTest
 
@@ -381,6 +446,23 @@ def test_tata_page_runs_without_errors(page):
     at.run()
     assert not at.exception, [e.message for e in at.exception]
     assert len(at.metric) >= 3
+
+
+@pytest.mark.db
+@pytest.mark.slow
+def test_financials_page_every_business():
+    from streamlit.testing.v1 import AppTest
+    at = AppTest.from_file(str(ROOT_APP / "app.py"), default_timeout=300)
+    at.run()
+    at.switch_page("views/tata_financials.py")
+    at.run()
+    for business in ("cv", "jlr", "pv"):
+        at.segmented_control(key="tata_fin_business").set_value(business).run()
+        assert not at.exception, [e.message for e in at.exception]
+        assert [m.label for m in at.metric] == ["Revenue", "EBITDA margin", "EBIT margin", "EBIT"]
+        captions = " ".join(x.value for x in at.caption)
+        assert ("new basis" in captions or "Standalone (new)" in captions) == (business == "cv")
+        assert ("cyber incident" in captions) == (business == "jlr")
 
 
 @pytest.mark.db
