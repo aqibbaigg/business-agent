@@ -21,7 +21,12 @@ without that slide. Their "P&L Details" slides give several quarters side by sid
 The quarter columns are the leading 'Qn FYyy' headers; the H1 / FY / YoY columns after them are not kept.
 'adds_up' there = the slide's own arithmetic: EBITDA + depreciation (+ share of associates) = EBIT.
 
-Output: TATA_RAW_DIR/extracted/presentation_financials.csv. Run with python -I (downloaded PDFs).
+The same slides list the costs between revenue and EBITDA (materials, staff, other expenses, product development,
+realised exchange gain / loss, plus grant income). They are read per business and quarter and checked: revenue +
+grant + cost lines = the EBITDA printed on the slide (within 0.5% of revenue).
+
+Output: TATA_RAW_DIR/extracted/presentation_financials.csv and presentation_costs.csv. Run with python -I
+(downloaded PDFs).
 """
 
 import csv
@@ -57,19 +62,26 @@ def value(tok):
     return -v if neg else v
 
 
-def read_page(text):
-    t = " ".join(text.split())
+def group_header(t):
+    """Group Financials slide -> (quarter, business columns in slide order, text after the header) or None."""
     if "Group Financials" not in t:
         return None
     m = re.search(r"Quarter ended ([A-Z][a-z]+ \d{1,2}, \d{4})", t)
     if not m:
         return None
-    quarter = fy_quarter(m.group(1))
     head = t[m.end():m.end() + 200]
-    cols = sorted(((head.find(name), key) for name, key in BUSINESSES if head.find(name) >= 0))
-    cols = [k for _, k in cols]
+    cols = [k for _, k in sorted((head.find(name), key) for name, key in BUSINESSES if head.find(name) >= 0)]
     if "consolidated" not in cols or len(cols) < 3:
         return None
+    return fy_quarter(m.group(1)), cols, t[m.end():]
+
+
+def read_page(text):
+    t = " ".join(text.split())
+    head = group_header(t)
+    if head is None:
+        return None
+    quarter, cols, _ = head
     out = []
     for label, key in ROWS:
         r = re.search(rf"(?<![A-Za-z]){re.escape(label)}(?![A-Za-z])\s+((?:(?:{NUM})\s+){{{len(cols) - 1}}}(?:{NUM}))", t)
@@ -98,9 +110,8 @@ def pl_row(t, label, n):
     return [value(x) for x in re.findall(NUM, r.group(1))][:n] if r else None
 
 
-def read_pl_page(text):
-    """TMCV 'P&L Details' slide -> [(quarter, business, measure, value, adds_up)]; None if it is not one."""
-    t = " ".join(text.split())
+def pl_header(t):
+    """TMCV 'P&L Details' slide -> (business, quarter columns, text from the first row) or None."""
     if "P&L Details" not in t:
         return None
     start = t.find("P&L Details")
@@ -113,9 +124,17 @@ def read_pl_page(text):
         if m.group(1) is None or not m.group(1).startswith("Q"):
             break                                            # quarter columns come first, then H1 / FY / YoY
         quarters.append(f"FY{m.group(2)}-Q{m.group(1)[1]}")
-    if not quarters:
+    return (business, quarters, t[head_end:]) if quarters else None
+
+
+def read_pl_page(text):
+    """TMCV 'P&L Details' slide -> [(quarter, business, measure, value, adds_up)]; None if it is not one."""
+    t = " ".join(text.split())
+    head = pl_header(t)
+    if head is None:
         return None
-    n, body = len(quarters), t[head_end:]
+    business, quarters, body = head
+    n = len(quarters)
     rows = {key: pl_row(body, re.escape(label), n) for label, key in PL_ROWS}
     rows.update({key: pl_row(body, label, n) for label, key in PL_CHECK})
     if rows["ebitda"] is None or rows["ebit"] is None or rows["da"] is None:
@@ -128,8 +147,55 @@ def read_pl_page(text):
     return out
 
 
+# the lines between revenue and EBITDA (costs are printed negative, in brackets)
+COST_ROWS = [("revenue", r"Revenue from operations"), ("grant", r"Grant income\s*/\s*incentives"),
+             ("materials", r"Cost of materials consumed"), ("employee", r"Employee benefit expenses"),
+             ("other", r"Other expenses(?: \(net\))?"), ("product_dev", r"Product development and engineering expenses"),
+             ("fx", r"Exchange gain\s*/?\s*\(?loss\)?\s*\(realized\)"), ("ebitda", r"EBITDA")]
+COST_FIELDS = ["quarter", "business"] + [k for k, _ in COST_ROWS] + ["adds_up", "source_file", "page"]
+
+
+def read_costs(text, tmcv=False):
+    """Cost lines of a Group Financials slide (one quarter, every business) or a TMCV 'P&L Details' slide (one
+    business, several quarters) -> [{quarter, business, revenue, ..., ebitda, adds_up}]. adds_up: revenue + grant
+    + costs + realised exchange = the EBITDA printed, within 0.5% of revenue; None when a main line is missing."""
+    t = " ".join(text.split())
+    if tmcv:
+        head = pl_header(t)
+        if head is None:
+            return []
+        business, quarters, body = head
+        cells = [(q, business) for q in quarters]
+    else:
+        head = group_header(t)
+        if head is None:
+            return []
+        quarter, cols, body = head
+        cells = [(quarter, b) for b in cols]
+    lines = {key: pl_row(body, label, len(cells)) for key, label in COST_ROWS}
+    out = []
+    for i, (q, b) in enumerate(cells):
+        v = {key: (lines[key][i] if lines[key] else None) for key, _ in COST_ROWS}
+        needed = ("revenue", "materials", "employee", "other", "ebitda")
+        adds = None
+        if all(v[k] is not None for k in needed):
+            total = sum(v[k] or 0 for k in ("revenue", "grant", "materials", "employee", "other", "product_dev", "fx"))
+            adds = abs(total - v["ebitda"]) <= max(3.0, 0.005 * abs(v["revenue"]))
+        out.append({"quarter": q, "business": b, **v, "adds_up": adds})
+    return out
+
+
+def write(rows, name, fields):
+    out = raw_dir("extracted") / name
+    with out.open("w", newline="", encoding="utf-8") as fh:
+        w = csv.DictWriter(fh, fieldnames=fields)
+        w.writeheader()
+        w.writerows(rows)
+    return out
+
+
 def main():
-    rows = []
+    rows, costs = [], []
     for f in sorted((RAW_DIR / "nse_filings" / "files" / "investor_presentation").glob("*")):
         if f.suffix.lower() != ".pdf":
             continue
@@ -145,14 +211,14 @@ def main():
             for quarter, business, measure, v, adds in got or []:
                 rows.append({"quarter": quarter, "business": business, "measure": measure, "value_crore": v,
                              "adds_up": adds, "source_file": str(f.relative_to(RAW_DIR)), "page": pno})
-    out = raw_dir("extracted") / "presentation_financials.csv"
-    with out.open("w", newline="", encoding="utf-8") as fh:
-        w = csv.DictWriter(fh, fieldnames=FIELDS)
-        w.writeheader()
-        w.writerows(rows)
+            costs += [{**c, "source_file": str(f.relative_to(RAW_DIR)), "page": pno} for c in read_costs(text, tmcv)]
+    out = write(rows, "presentation_financials.csv", FIELDS)
     quarters = sorted({r["quarter"] for r in rows})
     print(f"{len(rows)} values, {len(quarters)} quarters ({quarters[0] if quarters else '-'} .. "
           f"{quarters[-1] if quarters else '-'}) -> {out}")
+    out = write(costs, "presentation_costs.csv", COST_FIELDS)
+    print(f"{len(costs)} cost rows ({sum(c['adds_up'] is True for c in costs)} add up to the printed EBITDA, "
+          f"{sum(c['adds_up'] is False for c in costs)} do not) -> {out}")
 
 
 if __name__ == "__main__":

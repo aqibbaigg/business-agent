@@ -76,6 +76,26 @@ CREATE TABLE tata_market.financials_presentation (   -- investor presentations: 
     PRIMARY KEY (quarter, business, measure)
 );
 
+CREATE TABLE tata_market.financials_costs (          -- the lines between revenue and EBITDA, same slides, first
+                                                     -- deck that printed the quarter; only rows that add up
+    quarter            TEXT NOT NULL,
+    business           TEXT NOT NULL CHECK (business IN ('jlr', 'cv', 'pv', 'others', 'consolidated',
+                                                         'cv_standalone', 'cv_consolidated')),
+    revenue_crore      NUMERIC NOT NULL CHECK (revenue_crore > 0),
+    grant_crore        NUMERIC,                      -- grant income / incentives (not printed on every slide)
+    materials_crore    NUMERIC NOT NULL,             -- costs are negative, as printed
+    employee_crore     NUMERIC NOT NULL,
+    other_crore        NUMERIC NOT NULL,
+    product_dev_crore  NUMERIC,
+    fx_crore           NUMERIC,                      -- realised exchange gain / loss
+    ebitda_crore       NUMERIC NOT NULL,
+    source_file        TEXT NOT NULL,
+    PRIMARY KEY (quarter, business),
+    CHECK (ABS(revenue_crore + COALESCE(grant_crore, 0) + materials_crore + employee_crore + other_crore
+               + COALESCE(product_dev_crore, 0) + COALESCE(fx_crore, 0) - ebitda_crore)
+           <= GREATEST(3, 0.005 * revenue_crore))
+);
+
 CREATE TABLE tata_market.source_documents (       -- every downloaded file and what could be read from it
     kind         TEXT NOT NULL CHECK (kind IN ('tata_sales_release', 'tata_siam_report', 'competitor_release',
                                                'tata_results')),

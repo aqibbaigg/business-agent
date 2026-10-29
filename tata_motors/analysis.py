@@ -32,6 +32,13 @@ Tables written to tata_market (rebuilt each run, after load_db.py):
                                basis), whether a later deck restated it, and the official results' revenue to compare.
                                CV has two bases after the Oct 2025 split: 'cv' (CV segment, as before) and
                                'cv_standalone' (TMCV standalone incl. the Tata Cummins joint operation)
+  Growth Opportunities (the page compares any two full years from these):
+  analysis_growth_players      per segment (GROWTH_SEGMENTS) and full financial year: every player's vehicles, the
+                               group total and the share; 'complete' = every player has that year
+  analysis_growth_supply       Tata per year: of every 100 vehicles sent to dealers, how many customers registered
+                               (trucks: buses, vans and passenger carriers taken out first: VAHAN counts them elsewhere)
+  analysis_growth_value        per business and year: revenue per vehicle and EBITDA margin (4 quarters, one basis)
+  analysis_cost_shares         per business and quarter: each cost line as a share of revenue, and the EBITDA margin
 """
 
 import sys
@@ -193,6 +200,122 @@ def financials():
                    f"FROM {SCHEMA}.financials_results WHERE section = 'revenue' AND segment IN ('pv', 'cv', 'jlr')")
     d = d.merge(res.drop_duplicates(key), on=key, how="left")
     return d.sort_values(key).reset_index(drop=True)
+
+
+# Growth Opportunities: who is in each segment, counted the same way every year
+SMALL_CARS = ["Hatchbacks & sedans"]
+SUVS = ["Nexon & Punch (compact SUVs)", "Curvv & Sierra (mid-size SUVs)", "Safari, Harrier & large SUVs"]
+SMALL_TRUCKS = ["Small cargo & pickups (up to 3.5 t)"]
+MEDIUM_HEAVY = ["Light & medium trucks (3.5-12 t)", "Heavy trucks (over 12 t)"]
+NON_GOODS = ["Buses & vans (Winger, Starbus)", "Passenger carriers (Magic, Venture)"]
+GROWTH_SEGMENTS = {
+    # ("vahan", category group) = every maker registered in India; otherwise a list of players (name, source, what):
+    # source "family" = Tata's own model families (SIAM reports, sold in India); "minus" = a filing's measure less
+    # others (Maruti's small cars = all its cars - utility vehicles - vans); else a company's monthly filing
+    "cars": ("vahan", "Four Wheeler"),
+    "small_cars": [("Tata Motors", "family", SMALL_CARS),
+                   ("Maruti Suzuki", "minus", ("MARUTI", "pv_domestic", ("pv_uv_domestic", "pv_van_domestic")))],
+    "suvs": [("Tata Motors", "family", SUVS), ("Maruti Suzuki", "MARUTI", "pv_uv_domestic"),
+             ("Mahindra", "M&M", "pv_domestic")],                    # Mahindra's cars are nearly all SUVs
+    "trucks": ("vahan", "Goods Vehicle"),
+    "small_trucks": [("Tata Motors", "family", SMALL_TRUCKS), ("Mahindra", "M&M", "cv_lcv_domestic"),
+                     ("Maruti Suzuki", "MARUTI", "cv_domestic"), ("Ashok Leyland", "ASHOKLEY", "cv_lcv_domestic")],
+    "medium_heavy_trucks": [("Tata Motors", "family", MEDIUM_HEAVY), ("Ashok Leyland", "ASHOKLEY", "cv_mhcv_domestic"),
+                            ("Volvo Eicher", "EICHERMOT", "cv_domestic")],
+    "car_exports": [("Tata Motors", "TATA", "pv_exports"), ("Maruti Suzuki", "MARUTI", "exports")],
+    "truck_exports": [("Tata Motors", "TATA", "cv_exports"), ("Ashok Leyland", "ASHOKLEY", "exports"),
+                      ("Volvo Eicher", "EICHERMOT", "exports")],
+    "electric_cars": [("Tata Motors", "TATA", "ev_total")],              # no rivals yet: the EV VAHAN files are pending
+}
+
+
+def full_years(w):
+    """Counted wholesale per symbol x measure x financial year, full years only (all 12 months counted)."""
+    g = w[w.counts].groupby(["symbol", "measure", "fy"]).agg(units=("units", "sum"), months=("month", "nunique"))
+    return g[g.months == 12].units
+
+
+def growth_players(w, mix, reg_share):
+    cols = ["segment", "fy", "player", "units", "group_units", "share_pct", "complete"]
+    full = full_years(w)
+    fam = mix[(mix.period_type == "fy") & mix.complete]
+    parts = []
+    for seg, spec in GROWTH_SEGMENTS.items():
+        if isinstance(spec, tuple):                                  # the whole market: every maker that year
+            r = reg_share[(reg_share.category_group == spec[1]) & (reg_share.period_type == "fy")]
+            if r.empty:
+                continue
+            d = pd.DataFrame({"fy": r.period, "player": r.company, "units": r.units})
+            d["complete"] = True
+        else:
+            series = []
+            for name, source, what in spec:
+                if source == "family":
+                    s = fam[fam.family.isin(what)].groupby("period").units.sum()
+                elif source == "minus":                              # full years of all three measures only
+                    symbol, total, less = what
+                    have = [full.loc[(symbol, m)] for m in (total, *less) if (symbol, m) in full.index.droplevel("fy")]
+                    s = (have[0] - sum(have[1:])).dropna() if len(have) == 1 + len(less) else pd.Series(dtype=float)
+                elif (source, what) in full.index.droplevel("fy"):
+                    s = full.loc[(source, what)]                     # indexed by financial year
+                else:
+                    s = pd.Series(dtype=float)
+                series.append(pd.DataFrame({"fy": s.index, "player": name, "units": s.values}))
+            d = pd.concat(series, ignore_index=True)
+            d["complete"] = d.groupby("fy").player.transform("nunique") == len(spec)
+        d["segment"] = seg
+        d["group_units"] = d.groupby("fy").units.transform("sum")
+        d["share_pct"] = 100 * d.units / d.group_units
+        parts.append(d)
+    return pd.concat(parts, ignore_index=True)[cols] if parts else pd.DataFrame(columns=cols)
+
+
+def growth_supply(vs, mix, bus_registered=False):
+    cols = ["segment", "fy", "registrations", "wholesale", "non_goods", "registered_per_100"]
+    if vs.empty:
+        return pd.DataFrame(columns=cols)
+    v = vs.assign(fy=vs.month.map(fy_of))
+    g = v.groupby(["segment", "fy"]).agg(registrations=("registrations", "sum"), wholesale=("wholesale", "sum"),
+                                          months=("month", "nunique")).reset_index()
+    g = g[g.months == 12].copy()
+    ng = mix[(mix.period_type == "fy") & mix.complete & (mix.segment == "CV") & mix.family.isin(NON_GOODS)]
+    ng = ng.groupby("period").units.sum()
+    # trucks: Tata's figure holds buses, vans and passenger carriers; VAHAN counts them outside Goods Vehicle (unless
+    # the Bus reports have been exported, when buses are on both sides)
+    g["non_goods"] = [0.0 if s == "pv" or bus_registered else ng.get(fy, np.nan) for s, fy in zip(g.segment, g.fy)]
+    g = g[g.non_goods.notna()]
+    g["registered_per_100"] = 100 * g.registrations / (g.wholesale - g.non_goods)
+    return g[cols]
+
+
+def growth_value(rpv, fin):
+    rows = []
+    for biz in ("pv", "cv"):
+        r = rpv[rpv.business == biz].assign(fy=lambda d: d.quarter.str[:4])
+        for fy, g in r.groupby("fy"):
+            if g.quarter.nunique() < 4:
+                continue                                             # a full year only
+            bases = [biz, "cv_standalone"] if biz == "cv" else [biz]
+            basis = next((b for b in bases if fin[(fin.business == b) & fin.quarter.str.startswith(fy)
+                                                  & fin.ebitda_crore.notna()].quarter.nunique() == 4), None)
+            f = fin[(fin.business == basis) & fin.quarter.str.startswith(fy)] if basis else fin.iloc[0:0]
+            rows.append({"business": biz, "fy": fy, "revenue_per_vehicle_crore": g.revenue_crore.sum() / g.units.sum(),
+                         "revenue_crore": f.revenue_crore.sum() if basis else np.nan,      # the year, on the margin basis
+                         "ebitda_margin_pct": 100 * f.ebitda_crore.sum() / f.revenue_crore.sum() if basis else np.nan,
+                         "margin_basis": basis})
+    return pd.DataFrame(rows, columns=["business", "fy", "revenue_per_vehicle_crore", "revenue_crore", "ebitda_margin_pct",
+                                       "margin_basis"])
+
+
+def cost_shares():
+    c = read_sql(f"SELECT * FROM {SCHEMA}.financials_costs")
+    out = c[["business", "quarter", "revenue_crore"]].copy()
+    for k in ("materials", "employee", "other", "product_dev"):
+        out[f"{k}_pct"] = -100 * c[f"{k}_crore"].fillna(0) / c.revenue_crore          # a cost, as % of revenue
+    out["grant_pct"] = 100 * c.grant_crore.fillna(0) / c.revenue_crore                # income, as % of revenue
+    out["fx_pct"] = 100 * c.fx_crore.fillna(0) / c.revenue_crore
+    out["ebitda_margin_pct"] = 100 * c.ebitda_crore / c.revenue_crore
+    return out.sort_values(["business", "quarter"]).reset_index(drop=True)
 
 
 def registration_share():
@@ -359,6 +482,12 @@ def main():
     out["analysis_dealer_stock"] = dealer_stock(out["analysis_registrations_vs_wholesale"])
     out["analysis_model_mix"] = model_mix(w)
     out["analysis_financials"] = financials()
+    groups = read_sql(f"SELECT DISTINCT category_group FROM {SCHEMA}.registrations_monthly").category_group
+    out["analysis_growth_players"] = growth_players(w, out["analysis_model_mix"], out["analysis_registration_share"])
+    out["analysis_growth_supply"] = growth_supply(out["analysis_registrations_vs_wholesale"], out["analysis_model_mix"],
+                                                  bus_registered="Bus" in set(groups))
+    out["analysis_growth_value"] = growth_value(out["analysis_revenue_per_vehicle"], out["analysis_financials"])
+    out["analysis_cost_shares"] = cost_shares()
     with get_engine().begin() as conn:
         for name, df in out.items():
             df.to_sql(name, conn, schema=SCHEMA, if_exists="replace", index=False, method="multi", chunksize=2000)

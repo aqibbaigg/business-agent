@@ -294,6 +294,135 @@ def test_tmcv_new_basis_and_image_only_slides():
     assert ep.read_pl_page("Q3: Revenue ₹21.5K Cr, EBITDA 12.7%") is None
 
 
+# real slide text (May 2026 Tata Motors deck; Jan 2026 TMCV deck), cut after EBITDA
+GROUP_COSTS = ("Tata Motors Passenger Vehicles Group Financials Consolidated Quarter ended March 31, 2026 JLR Tata "
+               "Passenger Vehicles Others* Consolidated Revenue from operations 85,625 18,742 1,080 105,447 Grant income "
+               "/ incentives 527 536 8 1,071 Expenses : Cost of materials consumed (51,032) (15,276) (270) (66,578) "
+               "Employee benefit expenses (10,394) (715) (789) (11,898) Other expenses (net) (10,641) (1,286) 190 "
+               "(11,737) Product development and engineering expenses (2,414) (236) 13 (2,637) Exchange gain / loss "
+               "(realized) 179 6 (2) 183 EBITDA 11,850 1,770 231 13,851 Depreciation and amortization (4,072)")
+TMCV_COSTS = ("P&L Details Commercial Vehicles Segment Q3 FY25 Q2 FY26 Q3 FY26 YTD FY25 YTD FY26 Q3 vs Q3 YoY Revenue "
+              "from operations 18,478 18,370 21,533 53,551 56,912 3,055 Grant income / incentives 226 81 168 315 339 (58) "
+              "Expenses : Cost of materials consumed (12,662) (12,506) (14,946) (36,515) (38,812) (2,284) Employee "
+              "benefit expenses (1,170) (1,221) (1,291) (3,561) (3,730) (120) Other expenses (net) (2,341) (2,268) "
+              "(2,554) (6,808) (7,074) (213) Product development and engineering expenses (270) (204) (161) (772) (540) "
+              "109 Exchange gain / loss (realized) 30 (18) (26) 9 (60) (56) EBITDA 2,291 2,235 2,724 6,218 7,035 433")
+
+
+def test_maruti_suv_and_van_rows_must_add_up():
+    # 2019 layout: growth % printed on each row
+    old = ("Total A: Passenger Cars 105,767 106,325 -0.5% B: Utility vehicles Gypsy, Ertiga, XL6, S-Cross, Vitara "
+           "Brezza 23,204 23,512 -1.3% C: Vans Omni, Eeco 10,162 14,053 -27.7% Total Domestic Passenger Vehicle Sales "
+           "139,133 143,890 -3.3%")
+    got = ec.read_tables_text("MARUTI", old)
+    assert got["pv_uv_domestic"][:3] == (23204, 23512, "ok") and got["pv_van_domestic"][:2] == (10162, 14053)
+    # 2026 layout: no growth %; 'XL6' is a model name, not a number; mini + 'Compact + Mid-Size' = small cars
+    new = ("Mini Alto, S-Presso 16,066 6,332 Compact + Mid-Size Baleno, Celerio, Ciaz, Dzire, Ignis, Swift, WagonR "
+           "80,659 61,912 Utility Vehicles Brezza, Ertiga, e Vitara, Fronx, Grand Vitara, Invicto, Jimny, Victoris, XL6 "
+           "77,892 70,000 Vans Eeco 13,087 11,438 Total Domestic Passenger Vehicle Sales 187,704 149,682")
+    got = ec.read_tables_text("MARUTI", new)
+    assert got["pv_uv_domestic"][:3] == (77892, 70000, "adds up") and got["pv_van_domestic"][2] == "adds up"
+    # a footnote digit beside the label passes as a value: the rows no longer add up, so they are not confirmed
+    misread = new.replace("XL6 77,892 70,000", "XL6 1 77,892")
+    got = ec.read_tables_text("MARUTI", misread)
+    assert got["pv_uv_domestic"][2] != "adds up" and not ec.maruti_small_cars_add_up(misread, got)
+
+
+def test_cost_lines_are_read_and_add_up_to_ebitda():
+    rows = {r["business"]: r for r in ep.read_costs(GROUP_COSTS)}
+    assert set(rows) == {"jlr", "pv", "others", "consolidated"} and all(r["adds_up"] for r in rows.values())
+    pv = rows["pv"]
+    assert (pv["quarter"], pv["revenue"], pv["materials"], pv["employee"], pv["ebitda"]) == \
+        ("FY26-Q4", 18742, -15276, -715, 1770)
+    tm = ep.read_costs(TMCV_COSTS, tmcv=True)
+    assert [r["quarter"] for r in tm] == ["FY25-Q3", "FY26-Q2", "FY26-Q3"] and all(r["adds_up"] for r in tm)
+    broken = ep.read_costs(GROUP_COSTS.replace("(15,276)", "(16,276)"))
+    assert [r["adds_up"] for r in broken if r["business"] == "pv"] == [False]       # a misread line is caught
+
+
+def _growth():
+    sys.path.insert(0, str(ROOT_APP))
+    import growth
+    return growth
+
+
+def _players(rows):
+    d = pd.DataFrame(rows, columns=["segment", "fy", "player", "units"])
+    d["group_units"] = d.groupby(["segment", "fy"]).units.transform("sum")
+    d["share_pct"] = 100 * d.units / d.group_units
+    d["complete"] = d.groupby(["segment", "fy"]).player.transform("nunique") == d.groupby("segment").player.transform("nunique")
+    return d
+
+
+def test_growth_verdicts():
+    g = _growth()
+    p = _players([("small_trucks", "FY23", "Tata Motors", 100), ("small_trucks", "FY23", "Mahindra", 100),
+                  ("small_trucks", "FY26", "Tata Motors", 90), ("small_trucks", "FY26", "Mahindra", 130),
+                  ("cars", "FY23", "Tata Motors", 100), ("cars", "FY23", "Maruti Suzuki", 300),
+                  ("cars", "FY26", "Tata Motors", 125), ("cars", "FY26", "Maruti Suzuki", 370),
+                  ("trucks", "FY23", "Tata Motors", 100), ("trucks", "FY23", "Mahindra", 100),
+                  ("trucks", "FY26", "Tata Motors", 90), ("trucks", "FY26", "Mahindra", 80)])
+    small = g.compare(p, "small_trucks", "FY23", "FY26")
+    assert g.verdict(small)[0] == "losing" and small["top_gainer"][0] == "Mahindra"
+    assert g.points_back(small) == pytest.approx(9.1)                        # 50% -> 40.9%
+    assert g.verdict(g.compare(p, "cars", "FY23", "FY26"))[0] == "pace"      # +25% vs +23.75%
+    assert g.verdict(g.compare(p, "trucks", "FY23", "FY26"))[0] == "shrinking"   # market -15%, Tata -10%
+    gap = _players([("truck_exports", "FY23", "Tata Motors", 10), ("truck_exports", "FY26", "Tata Motors", 20),
+                    ("truck_exports", "FY26", "Ashok Leyland", 5)])          # a rival without FY23
+    assert g.verdict(g.compare(gap, "truck_exports", "FY23", "FY26"))[0] == "none"
+    solo = _players([("electric_cars", "FY24", "Tata Motors", 60), ("electric_cars", "FY26", "Tata Motors", 90)])
+    assert g.verdict(g.compare(solo, "electric_cars", "FY24", "FY26"))[0] == "own"
+
+
+@pytest.mark.parametrize("status, now, before, verdict", [
+    ("above usual", 93, 97.3, "demand"), ("highest on record", 98, None, "demand"), ("above usual", 103, 96, "watch"),
+    ("below usual", 104, 100, "supply"), ("usual", 98, 97, "balanced"), ("below usual", 99, 98, "balanced")])
+def test_customers_or_supply(status, now, before, verdict):
+    assert _growth().supply(status, now, before)[0] == verdict
+
+
+def test_prize_and_cost_bridge_add_up():
+    g = _growth()
+    p = g.prize(1, 4_888_705, 0.0911, 6.94)
+    assert p["vehicles"] == pytest.approx(48_887, abs=1) and p["revenue_crore"] == pytest.approx(4453.6, abs=0.5)
+    assert p["ebitda_crore"] == pytest.approx(p["revenue_crore"] * 0.0694)
+    assert g.prize(2, 1000)["revenue_crore"] is None                         # no value per vehicle: vehicles only
+    a = {"materials_pct": 79.8, "employee_pct": 5.5, "other_pct": 9.6, "product_dev_pct": 2.3, "grant_pct": 1.2,
+         "fx_pct": 0.0, "ebitda_margin_pct": 4.0}
+    b = {"materials_pct": 84.0, "employee_pct": 4.1, "other_pct": 8.3, "product_dev_pct": 1.3, "grant_pct": 2.0,
+         "fx_pct": -0.1, "ebitda_margin_pct": 4.3}
+    start, steps, end = g.bridge(a, b)
+    assert dict(steps)["Materials"] == pytest.approx(-4.2) and dict(steps)["Staff"] == pytest.approx(1.4)
+    assert start + sum(v for _, v in steps) == pytest.approx(end)            # the steps make up the whole change
+
+
+def test_options_say_each_problem_once():
+    g = _growth()
+    p = _players([(s, fy, pl, u) for s in ("trucks", "small_trucks") for fy, pl, u in
+                  (("FY23", "Tata Motors", 100), ("FY23", "Mahindra", 100), ("FY26", "Tata Motors", 90),
+                   ("FY26", "Mahindra", 140))])
+    fam = pd.DataFrame({"family": ["Small cargo & pickups (up to 3.5 t)", "Heavy trucks (over 12 t)"],
+                        "before": [100, 50], "now": [80, 60]})
+    fam["change_pct"] = 100 * (fam.now / fam.before - 1)
+    findings = {s: {"cmp": g.compare(p, s, "FY23", "FY26"), "families": fam if s == "trucks" else None,
+                    "supply": ("demand", "dealers full") if s == "trucks" else None} for s in ("trucks", "small_trucks")}
+    for f in findings.values():
+        f["verdict"] = g.verdict(f["cmp"])
+    titles = [o["title"] for o in g.options(findings)]
+    assert titles.count("Win back small trucks") == 1 and "Win back all trucks" not in titles
+    assert not any(t.startswith("Falling: Small cargo") for t in titles)    # the same finding as small trucks
+    assert any("stock" in t for t in titles)
+    first = g.options(findings)[0]
+    assert first["priority"] == 1 and "Mahindra" in first["check"] and "trucks a year" in first["stake"]
+    # falling faster than a SHRINKING market: said, but not as the first thing to fight for
+    p = _players([("small_cars", "FY23", "Tata Motors", 100), ("small_cars", "FY23", "Maruti Suzuki", 600),
+                  ("small_cars", "FY26", "Tata Motors", 70), ("small_cars", "FY26", "Maruti Suzuki", 500)])
+    f = {"cmp": g.compare(p, "small_cars", "FY23", "FY26")}
+    f["verdict"] = g.verdict(f["cmp"])
+    o = g.options({"small_cars": f})
+    assert f["verdict"][0] == "losing" and o[0]["priority"] == 4 and "shrinking" in o[0]["title"]
+
+
 @pytest.mark.parametrize("n, text", [(1, "1st"), (2, "2nd"), (3, "3rd"), (4, "4th"), (11, "11th"), (12, "12th"),
                                      (13, "13th"), (21, "21st"), (22, "22nd")])
 def test_ordinal(n, text):
@@ -419,6 +548,39 @@ class TestTataMarketSchema:
         assert "FY26-Q3" in set(f[f.business == "cv"].quarter)        # after the split, on the segment basis
         assert f[f.business == "cv_standalone"].quarter.max() >= f[f.business == "pv"].quarter.max()
 
+    def test_growth_tables_are_consistent(self):
+        p = self.sql("SELECT * FROM tata_market.analysis_growth_players")
+        sums = p.groupby(["segment", "fy"]).share_pct.sum()
+        assert sums.sub(100).abs().max() < 1e-6                              # every group adds up to 100%
+        cars = p[(p.segment == "cars") & (p.fy == "FY26")]
+        reg = self.sql("SELECT SUM(units) AS u FROM tata_market.registrations_monthly WHERE category_group = "
+                       "'Four Wheeler' AND month BETWEEN '2025-04-01' AND '2026-03-01'").u.iloc[0]
+        assert cars.group_units.iloc[0] == reg                               # the whole market = every registration
+        small = p[(p.segment == "small_trucks") & (p.player == "Tata Motors")].set_index("fy").units
+        assert small["FY26"] == 150396                                       # Tata's own model report (SIAM)
+        c = self.sql("SELECT * FROM tata_market.financials_costs")
+        lines = (c.revenue_crore + c.grant_crore.fillna(0) + c.materials_crore + c.employee_crore + c.other_crore
+                 + c.product_dev_crore.fillna(0) + c.fx_crore.fillna(0))
+        assert ((lines - c.ebitda_crore).abs() <= np.maximum(3, 0.005 * c.revenue_crore)).all()
+        f = self.sql("SELECT business, quarter, ebitda_crore FROM tata_market.financials_presentation p JOIN "
+                     "(SELECT quarter, business, value_crore AS ebitda_crore FROM tata_market.financials_presentation "
+                     "WHERE measure = 'ebitda') e USING (quarter, business) WHERE measure = 'revenue'")
+        both = c.merge(f, on=["business", "quarter"], suffixes=("", "_slide"))
+        assert len(both) >= 100 and (both.ebitda_crore - both.ebitda_crore_slide).abs().max() <= 2   # same slides
+        s = self.sql("SELECT * FROM tata_market.analysis_growth_supply")
+        assert np.allclose(s.registered_per_100, 100 * s.registrations / (s.wholesale - s.non_goods))
+        v = self.sql("SELECT * FROM tata_market.analysis_growth_value WHERE fy = 'FY26'").set_index("business")
+        assert v.margin_basis["cv"] == "cv_standalone" and 5 < v.ebitda_margin_pct["pv"] < 10
+        # Maruti's small cars = all its cars - utility vehicles - vans, every month counted
+        m = self.sql("SELECT measure, SUM(units) AS u, COUNT(*) AS n FROM tata_market.wholesale_monthly WHERE symbol = "
+                     "'MARUTI' AND month BETWEEN '2025-04-01' AND '2026-03-01' AND units IS NOT NULL GROUP BY 1"
+                     ).set_index("measure")
+        small = p[(p.segment == "small_cars") & (p.player == "Maruti Suzuki")].set_index("fy").units["FY26"]
+        assert (m.n == 12).all() and small == m.u["pv_domestic"] - m.u["pv_uv_domestic"] - m.u["pv_van_domestic"]
+        st = self.sql("SELECT status, COUNT(*) AS n FROM tata_market.wholesale_monthly WHERE symbol = 'MARUTI' "
+                      "AND measure = 'pv_uv_domestic' GROUP BY 1").set_index("status").n
+        assert st.get("verified", 0) >= 70 and st.get("conflict", 0) == 0
+
     def test_tata_series_is_nearly_complete(self):
         s = self.sql("SELECT measure, status, COUNT(*) AS n FROM tata_market.wholesale_monthly "
                      "WHERE symbol = 'TATA' AND measure IN ('pv_domestic', 'cv_domestic') GROUP BY 1, 2")
@@ -434,8 +596,8 @@ class TestTataMarketSchema:
 
 @pytest.mark.db
 @pytest.mark.slow
-@pytest.mark.parametrize("page", ["tata_sales", "tata_market", "tata_models", "tata_financials", "tata_forecast",
-                                  "tata_quality"])
+@pytest.mark.parametrize("page", ["tata_sales", "tata_market", "tata_models", "tata_financials", "tata_growth",
+                                  "tata_forecast", "tata_quality"])
 def test_tata_page_runs_without_errors(page):
     from streamlit.testing.v1 import AppTest
 
@@ -463,6 +625,29 @@ def test_financials_page_every_business():
         captions = " ".join(x.value for x in at.caption)
         assert ("new basis" in captions or "Standalone (new)" in captions) == (business == "cv")
         assert ("cyber incident" in captions) == (business == "jlr")
+
+
+@pytest.mark.db
+@pytest.mark.slow
+def test_growth_page_every_view():
+    from streamlit.testing.v1 import AppTest
+    at = AppTest.from_file(str(ROOT_APP / "app.py"), default_timeout=300)
+    at.run()
+    at.switch_page("views/tata_growth.py")
+    at.run()
+    assert not at.exception, [e.message for e in at.exception]
+    table = at.dataframe[0].value
+    assert len(table) == len(_growth().SEGMENTS) and table.Verdict.str.contains("Losing ground").any()
+    for seg in ("cars", "small_cars", "suvs", "small_trucks", "medium_heavy_trucks", "car_exports", "truck_exports",
+                "electric_cars", "trucks"):
+        at.segmented_control(key="tata_growth_segment").set_value(seg).run()
+        assert not at.exception, (seg, [e.message for e in at.exception])
+    at.select_slider(key="tata_growth_years").set_value(("FY24", "FY26")).run()
+    assert not at.exception
+    for biz in ("cv", "cv_standalone", "jlr", "pv"):
+        at.segmented_control(key="tata_growth_cost_business").set_value(biz).run()
+        assert not at.exception, (biz, [e.message for e in at.exception])
+    assert any(m.value.startswith("**Win back") for m in at.markdown)        # the options list
 
 
 @pytest.mark.db

@@ -8,8 +8,9 @@ units >= 0, known statuses). The grocery agent's schemas are never touched.
 
 Tables: companies, measures, wholesale_monthly (Tata + competitors), siam_model_groups (Tata's SIAM
 reports, latest filing per period), financials_results (triangulated quarterly results),
-financials_presentation (as first reported; a later restatement kept beside it), source_documents
-(every file and what could be read from it), load_runs (input files with sha256).
+financials_presentation (as first reported; a later restatement kept beside it), financials_costs (the cost
+lines behind EBITDA, only readings that add up), source_documents (every file and what could be read from it),
+load_runs (input files with sha256).
 
     python load_db.py          (after verify_tata.py and verify_competitors.py)
 """
@@ -56,6 +57,10 @@ MEASURES = {
         "cv_domestic": "'Light Commercial Vehicles' (Super Carry)",
         "exports": "'Total Export Sales'",
         "oem_supply": "'Sales to other OEM' (cars made for Toyota): Toyota's sales, never Maruti's market share",
+        "pv_uv_domestic": "'Utility Vehicles' (SUVs and people carriers: Brezza, Ertiga, Fronx, Grand Vitara, XL6...), "
+                          "domestic; part of pv_domestic",
+        "pv_van_domestic": "'Vans' (Eeco, earlier Omni), domestic; part of pv_domestic. Small cars (mini, compact, "
+                           "mid-size) = pv_domestic - pv_uv_domestic - pv_van_domestic",
     },
     "M&M": {
         "pv_domestic": "'Passenger Vehicles' = utility vehicles + cars/vans, domestic",
@@ -133,6 +138,18 @@ def presentation():
     return out[key + ["value_crore", "restated_crore", "adds_up", "source_file"]]
 
 
+def costs():
+    """Cost lines per business and quarter: the first deck that printed the quarter, among the readings that add
+    up to the printed EBITDA (a reading that does not is left out, never corrected)."""
+    c = pd.read_csv(EXTRACTED / "presentation_costs.csv")
+    c = c[c.adds_up == True].copy()                                                     # noqa: E712
+    c["filed"] = c.source_file.map(filed)
+    c = c.sort_values("filed").drop_duplicates(["quarter", "business"], keep="first")
+    lines = ["revenue", "grant", "materials", "employee", "other", "product_dev", "fx", "ebitda"]
+    c = c.rename(columns={k: f"{k}_crore" for k in lines})
+    return c[["quarter", "business"] + [f"{k}_crore" for k in lines] + ["source_file"]].sort_values(["business", "quarter"])
+
+
 def documents():
     def timestamp(s):
         return pd.to_datetime(s, format="%d-%b-%Y %H:%M:%S", errors="coerce")
@@ -180,6 +197,7 @@ def tables():
         ("siam_model_groups", siam(), ["siam_model_groups.csv"]),
         ("financials_results", results, ["financial_verified.csv"]),
         ("financials_presentation", presentation(), ["presentation_financials.csv"]),
+        ("financials_costs", costs(), ["presentation_costs.csv"]),
         ("source_documents", documents(), ["sales_files.csv", "competitor_files.csv", "financial_files.csv",
                                            "siam_files.csv"]),
         ("registrations_monthly", reg, present("vahan_registrations.csv")),

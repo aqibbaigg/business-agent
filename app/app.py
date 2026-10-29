@@ -46,6 +46,7 @@ pages = {
         st.Page("views/tata_market.py", title="Market Share", icon=":material/pie_chart:"),
         st.Page("views/tata_models.py", title="Model Mix", icon=":material/category:"),
         st.Page("views/tata_financials.py", title="Financials", icon=":material/account_balance:"),
+        st.Page("views/tata_growth.py", title="Growth Opportunities", icon=":material/rocket_launch:"),
         st.Page("views/tata_forecast.py", title="Forecast", icon=":material/insights:"),
         st.Page("views/tata_quality.py", title="Data Quality", icon=":material/fact_check:"),
     ],

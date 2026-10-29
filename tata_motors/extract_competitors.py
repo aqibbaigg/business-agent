@@ -6,7 +6,12 @@ Each company prints its own table; only like-for-like totals are kept:
 
   MARUTI     Maruti Suzuki   pv_domestic ('Total Domestic Passenger Vehicle Sales'), cv_domestic (LCV,
                              Super Carry), exports, oem_supply (cars made for Toyota: Toyota's sales in
-                             VAHAN, so never added to Maruti's market share)
+                             VAHAN, so never added to Maruti's market share), pv_uv_domestic ('Utility
+                             Vehicles': SUVs and people carriers) and pv_van_domestic ('Vans': Eeco, Omni), so
+                             small cars (mini, compact, mid-size) = pv_domestic - UV - vans; the two rows are
+                             kept only when that equals the small-car rows Maruti prints itself (however it
+                             groups them that year), in both columns ('adds up'): a footnote digit beside a
+                             label would otherwise pass as a value
   M&M        Mahindra        pv_domestic ('Passenger Vehicles' = UVs + cars/vans), cv_domestic (LCVs + MHCV,
                              without 3-wheelers; 2020+ the sum of its LCV rows), three_wheelers, exports
   HYUNDAI    Hyundai         pv_domestic, exports, total (from the headline sentences; listed Oct 2024)
@@ -45,12 +50,17 @@ COMPANY = {"MARUTI": "Maruti Suzuki", "M&M": "Mahindra & Mahindra", "HYUNDAI": "
            "ASHOKLEY": "Ashok Leyland", "EICHERMOT": "VE Commercial Vehicles (Eicher)"}
 KINDS = ("monthly_sales", "sales_release")
 STARS = r"\s*\**\s*"
+# a segment row's model names, swallowed whole: each starts with a letter ('XL6', 'S-Cross') and stands after a
+# space or a separator, so there is one way to split them (no runaway backtracking)
+MODELS = r"(?:\s+[A-Za-z][\w.\-]*|\s*[,/&+:()])*"
 # (measure, label regex): the row's numbers must follow the label directly
 ROWS = {
     "MARUTI": [("pv_domestic", r"(?:Total )?Domestic Passenger(?: Vehicles?(?: Sales)?)?(?: \(PV\))?"),  # 2018 variants
                ("cv_domestic", r"Light Commercial(?: Vehicles?)?(?: \(LCV\))? Super Carry"),
                ("exports", r"Total Export(?:s| Sales)|Export Sales|Exports"),
-               ("oem_supply", r"Sales to other OEMs?:?")],
+               ("oem_supply", r"Sales to other OEMs?:?"),
+               ("pv_uv_domestic", rf"Utility [Vv]ehicles?{MODELS}"),             # 'B: Utility vehicles Gypsy, ...'
+               ("pv_van_domestic", rf"Vans?{MODELS}")],                          # 'C: Vans Omni, Eeco'
     "M&M": [("pv_domestic", r"Passenger Vehicles"),
             ("cv_domestic", r"Commercial Vehicles"),
             ("cv_lcv_domestic", r"LCV\s*<\s*3\.5\s*T"),
@@ -81,6 +91,22 @@ MONTH = (r"\b(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|A
          r"Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s*['’-]?\s*(20\d\d|\d\d)\b")
 INT = re.compile(r"^(?:\d{1,3}(?:,\d{2,3})+|\d+|-)$")          # '-' = none sold (e.g. April 2020)
 GROWTH = re.compile(r"^\(?[-+]?\d+(?:\.\d+)?%?\)?$")
+# rows read after a list of model names: kept only when confirmed ('ok' growth %, or 'adds up' to Maruti's own
+# small-car rows), because a footnote digit beside a label would pass as a value
+CONFIRMED_ONLY = {"pv_uv_domestic", "pv_van_domestic"}
+# Maruti's small-car rows, grouped differently over the years: 'Total A: Passenger Cars' (2018-2021), 'Mini' +
+# 'Compact' + 'Mid-Size', 'Mini + Compact' + 'Mid-Size' (2019), 'Mini' + 'Compact + Mid-Size' (2026), 'Compact and
+# Mid-Size' with the mini models in it (from September 2026)
+SMALL_CAR_ROWS = {
+    "total_a": r"Total A:?\s*Passenger Cars",
+    "mini": rf"Mini(?!\s*\+){MODELS}",
+    "compact": rf"(?<!\+ )Compact(?!\s*(?:\+|and\b)){MODELS}",
+    "midsize": rf"(?<!\+ )(?<!and )Mid-?\s?Size{MODELS}",
+    "compact_mid": rf"Compact\s*(?:\+|and)\s*Mid-?\s?Size{MODELS}",
+    "mini_compact": rf"Mini\s*\+\s*Compact{MODELS}",
+}
+SMALL_CAR_SETS = [("total_a",), ("mini", "compact", "midsize"), ("mini_compact", "midsize"), ("mini", "compact_mid"),
+                  ("compact_mid",)]
 FIELDS = ["symbol", "company", "data_month", "month_from", "measure", "year_role", "value", "label",
           "growth_check", "method", "source_file", "filed_at"]
 FILE_FIELDS = ["source_file", "symbol", "filed_at", "data_month", "status", "values", "note"]
@@ -189,7 +215,26 @@ def read_tables_text(symbol, text):
         found.setdefault("cv_lcv_domestic", add(*parts))
         if heavy and "cv_domestic" not in found:
             found["cv_domestic"] = add(*parts, heavy)
+    if symbol == "MARUTI" and {"pv_domestic", "pv_uv_domestic", "pv_van_domestic"} <= set(found):
+        if maruti_small_cars_add_up(text, found):
+            for m in ("pv_uv_domestic", "pv_van_domestic"):
+                if found[m][2] != "ok":
+                    found[m] = found[m][:2] + ("adds up",) + found[m][3:]
     return found
+
+
+def maruti_small_cars_add_up(text, found):
+    """True when all cars - utility vehicles - vans equals the small-car rows Maruti prints (any of its groupings),
+    for this month and the same month last year."""
+    pv, uv, van = (found[m] for m in ("pv_domestic", "pv_uv_domestic", "pv_van_domestic"))
+    small = (pv[0] - uv[0] - van[0], pv[1] - uv[1] - van[1])
+    rows = {k: rows_in(text, label) for k, label in SMALL_CAR_ROWS.items()}
+    for keys in SMALL_CAR_SETS:
+        if all(rows[k] for k in keys):
+            printed = (sum(rows[k][0][0] for k in keys), sum(rows[k][0][1] for k in keys))
+            if all(abs(a - b) <= 2 for a, b in zip(small, printed)):
+                return True
+    return False
 
 
 def read_hyundai(text):
@@ -320,6 +365,8 @@ def read_document(path, symbol, filed_at):
             found, method = read_tables_text(symbol, rebuilt_text(path)), "word rows"
         if symbol == "EICHERMOT" and not found and "GRAND TOTAL" in text.upper():
             found, method = read_vecv_table(path, month), "table"
+    unconfirmed = sorted(m for m, x in found.items() if m in CONFIRMED_ONLY and x[2] not in ("ok", "adds up"))
+    found = {m: x for m, x in found.items() if m not in unconfirmed}
     rows = []
     for measure, (cur, ly, check, label) in found.items():
         for role, v in (("current", cur), ("prior_year", ly)):
@@ -330,8 +377,9 @@ def read_document(path, symbol, filed_at):
                          "label": label, "growth_check": check, "method": method,
                          "source_file": str(path.relative_to(RAW_DIR)), "filed_at": filed_at})
     bad = sorted(m for m, x in found.items() if x[2] == "bad")
-    return rows, {"status": "ok" if rows else "no sales table", "data_month": month,
-                  "note": f"growth % does not fit: {', '.join(bad)}" if bad else ""}
+    note = "; ".join(([f"growth % does not fit: {', '.join(bad)}"] if bad else [])
+                     + ([f"not confirmed, left out: {', '.join(unconfirmed)}"] if unconfirmed else []))
+    return rows, {"status": "ok" if rows else "no sales table", "data_month": month, "note": note}
 
 
 def main():
