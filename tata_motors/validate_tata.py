@@ -56,8 +56,7 @@ KNOWN = {
                 ("cv", "FY22-Q1"): "same reason as PV"},
     "registrations": {"FY20": "BS-IV to BS-VI change: dealers sold old stock while Tata cut dispatches"},
     "model_rows": {"FY20": "two SIAM reports with unreadable rows (May 2019, Jan 2020)"},
-    "pv_plus_cv": {"2018-08": "two documents disagree on cars: Tata's Aug 2019 release restated Aug 2018 as 17,351 "
-                              "(kept: the release wins a conflict); SIAM's 18,420 matches the total"},
+    "pv_plus_cv": {},       # Aug 2018 was here until verify_tata kept the reading that adds up (18,420)
 }
 SHOWN = ("pv", "cv", "cv_standalone", "jlr")          # businesses on the Financials page
 
@@ -103,7 +102,8 @@ def load():
                  "financials_costs", "source_documents", "analysis_fy_summary", "analysis_market_share",
                  "analysis_registration_share", "analysis_registrations_vs_wholesale", "analysis_model_mix",
                  "analysis_financials", "analysis_cost_shares", "analysis_growth_players", "analysis_growth_supply",
-                 "forecast_monthly", "forecast_totals", "forecast_health", "forecast_backtest"):
+                 "forecast_monthly", "forecast_totals", "forecast_health", "forecast_backtest", "forecast_track",
+                 "forecast_accuracy"):
         t[name] = read_sql(f"SELECT * FROM {SCHEMA}.{name}")
     w = t["wholesale_monthly"]
     w["month"] = pd.to_datetime(w.month)
@@ -438,6 +438,27 @@ def forecast(t):
             bad.append(f"{x.measure} {x.month}: error")
     check("Forecast", "Health check uses the real sales", bad,
           f"{h.actual.notna().sum()} forecast months: actual = Tata's sales, error and 'inside range' recomputed")
+
+    tr, fa = t["forecast_track"], t["forecast_accuracy"]
+    tata = w[(w.symbol == "TATA") & w.counts]
+    bad = []
+    for x in tr.itertuples():
+        months = tata[(tata.measure == x.measure) & tata.month.between(pd.Timestamp(x.first_month),
+                                                                         pd.Timestamp(x.last_month))]
+        if len(months) != x.horizon_months or abs(months.units.sum() - x.actual) > 0.5 or                 abs(100 * (x.forecast - x.actual) / x.actual - x.error_pct) > 0.05:
+            bad.append(f"{x.measure} {x.method} {x.horizon_months}m from {x.first_month}")
+    tr = tr.assign(fy=pd.to_datetime(tr.first_month).map(fy_of), miss=tr.forecast - tr.actual)
+    n = 0
+    for x in fa.itertuples():
+        g = tr[(tr.measure == x.measure) & (tr.method == x.method) & (tr.horizon_months == x.horizon_months)]
+        g = g if x.period == "All" else g[g.fy == x.period]
+        n += 1
+        want = (len(g), g.error_pct.abs().mean(), g.miss.abs().mean(), np.sqrt((g.miss ** 2).mean()), g.error_pct.mean())
+        got = (x.forecasts, x.mape, x.mae, x.rmse, x.bias_pct)
+        if want[0] != got[0] or any(abs(a - b) > 0.01 for a, b in zip(want[1:], got[1:])):
+            bad.append(f"{x.measure} {x.method} {x.horizon_months}m {x.period}")
+    check("Forecast", "Accuracy tracking (MAPE, MAE, RMSE, bias)", bad,
+          f"{len(tr)} replayed forecasts: actual = the sum of Tata's months; {n} accuracy rows recomputed")
 
     p = bt.pivot_table(index=["measure", "horizon_months"], columns="method", values="avg_error_pct")
     worse = p[p["average of three"] > p["same month last year"] + 0.05]

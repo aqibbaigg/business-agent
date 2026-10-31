@@ -34,6 +34,13 @@ Tables written to tata_market (rebuilt each run, after analysis.py):
                       (also 'watch': a forecast that keeps missing in one direction needs a look)
   forecast_backtest   measure, method, horizon_months, start_months, avg_error_pct, bias_pct, worst_error_pct,
                       range_pct (± width of the 80% range), range_hit_pct (method 'average of three' only)
+  forecast_track      every replayed forecast and what happened, both methods: measure, method, horizon_months
+                      (1 = the next month alone; 3/6/9/12 = the total of the next months), made_from (last month
+                      known), first_month, last_month, forecast, actual, error_pct (+ = too high)
+  forecast_accuracy   from forecast_track, per measure, method, horizon and period ('All' or the financial year of
+                      the first forecast month): forecasts, mape (average % miss), mae (average miss in vehicles),
+                      rmse (root mean square miss: big misses count more), bias_pct (average signed % miss),
+                      too_high (how many were above the actual)
 """
 
 import sys
@@ -203,6 +210,36 @@ def health(measure, s, b, mult, log):
     return h, summary
 
 
+def fy_label(period):
+    return f"FY{(period.year + (period.month >= 4)) % 100:02d}"
+
+
+def track(measure, b):
+    """Every replayed forecast with its outcome: the next month alone (horizon 1) and the 3/6/9/12-month totals."""
+    one = b[(b.horizon_months == 0) & (b.months_ahead == 1)].assign(horizon_months=1)
+    tot = b[b.horizon_months > 0]
+    t = pd.concat([one, tot], ignore_index=True)
+    first = t.origin + 1
+    last = [o + h for o, h in zip(t.origin, t.horizon_months)]
+    return pd.DataFrame({"measure": measure, "method": t.method, "horizon_months": t.horizon_months.astype(int),
+                         "made_from": t.origin.dt.to_timestamp().dt.date, "first_month": first.dt.to_timestamp().dt.date,
+                         "last_month": [p.to_timestamp().date() for p in last], "fy": first.map(fy_label),
+                         "forecast": t.forecast.round(), "actual": t.actual, "error_pct": t.error_pct})
+
+
+def accuracy(tr):
+    """MAPE, MAE, RMSE and bias per method and horizon, over all forecasts and per financial year."""
+    rows = []
+    for period, part in [("All", tr)] + list(tr.groupby("fy")):
+        for (measure, method, h), g in part.groupby(["measure", "method", "horizon_months"]):
+            miss = g.forecast - g.actual
+            rows.append({"measure": measure, "method": method, "horizon_months": h, "period": period,
+                         "forecasts": len(g), "mape": g.error_pct.abs().mean(), "mae": miss.abs().mean(),
+                         "rmse": float(np.sqrt((miss ** 2).mean())), "bias_pct": g.error_pct.mean(),
+                         "too_high": int((miss > 0).sum())})
+    return pd.DataFrame(rows)
+
+
 def run(measure):
     s = series(measure)
     b = backtest(s)
@@ -234,7 +271,7 @@ def run(measure):
         totals[col] = totals[col].round()
     monthly = monthly.drop(columns="band")
     h, hs = health(measure, s, b, mult, update_log(monthly))
-    return monthly, totals, summary, h, hs
+    return monthly, totals, summary, h, hs, track(measure, b)
 
 
 def main():
@@ -243,7 +280,9 @@ def main():
            "forecast_totals": pd.concat([p[1] for p in parts], ignore_index=True),
            "forecast_backtest": pd.concat([p[2] for p in parts], ignore_index=True),
            "forecast_health": pd.concat([p[3] for p in parts], ignore_index=True),
-           "forecast_health_summary": pd.concat([p[4] for p in parts], ignore_index=True)}
+           "forecast_health_summary": pd.concat([p[4] for p in parts], ignore_index=True),
+           "forecast_track": pd.concat([p[5] for p in parts], ignore_index=True)}
+    out["forecast_accuracy"] = accuracy(out["forecast_track"])
     with get_engine().begin() as conn:
         for name, df in out.items():
             df.to_sql(name, conn, schema=SCHEMA, if_exists="replace", index=False)

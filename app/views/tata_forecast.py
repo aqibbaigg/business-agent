@@ -122,6 +122,85 @@ if len(hs) and len(hh):
 
 c.section("How accurate is this?", "Tested by replaying the past: from each month since Sep 2023, forecast the "
           "next months and compare with what really happened", icon="stats")
+tr = t.sql(f"SELECT * FROM {t.SCHEMA}.forecast_track WHERE measure = :m", {"m": choice})
+fa = t.sql(f"SELECT * FROM {t.SCHEMA}.forecast_accuracy WHERE measure = :m", {"m": choice})
+OURS, RULE = "average of three", "same month last year"
+WHAT = {1: "Next month", 3: "Next 3 months", 6: "Next 6 months", 9: "Next 9 months", 12: "Next 12 months"}
+h = st.segmented_control("Forecast of", list(WHAT), default=1, format_func=WHAT.get, key="tata_fc_acc_horizon",
+                         help="The next month alone, or the total of the next 3 to 12 months") or 1
+acc_all = fa[(fa.horizon_months == h) & (fa.period == "All")].set_index("method")
+if acc_all.empty:
+    st.info("No replayed forecasts for this series yet.", icon=":material/info:")
+else:
+    o, r = acc_all.loc[OURS], acc_all.loc[RULE]
+    k = st.columns(4)
+    k[0].metric("Average error (MAPE)", f"{o.mape:.1f}%", delta=f"{o.mape - r.mape:+.1f} points vs simple rule",
+                delta_color="inverse", icon=":material/percent:",
+                help="Mean absolute percentage error: the average size of the miss, as a % of what really happened")
+    k[1].metric("Average miss in vehicles (MAE)", c.fmt_int(o.mae), delta=f"{o.mae - r.mae:+,.0f} vs simple rule",
+                delta_color="inverse", icon=":material/straighten:",
+                help="Mean absolute error: the average size of the miss, in vehicles")
+    k[2].metric("Big-miss measure in vehicles (RMSE)", c.fmt_int(o.rmse), delta=f"{o.rmse - r.rmse:+,.0f} vs simple rule",
+                delta_color="inverse", icon=":material/warning:",
+                help="Root mean square error: like the average miss, but large misses count more. Far above the "
+                     "average miss = a few big misses")
+    k[3].metric("Bias", f"{o.bias_pct:+.1f}%", icon=":material/balance:",
+                help="The average miss with its sign: + = forecasts were too high on average, − = too low. Near 0 = "
+                     "no lean either way")
+    k[3].caption(f"{'Too high' if o.bias_pct > 0 else 'Too low'} on average; {int(o.too_high)} of {int(o.forecasts)} "
+                 f"forecasts were above the actual. Simple rule: {r.bias_pct:+.1f}%")
+
+    d = tr[tr.horizon_months == h].assign(first_month=lambda x: pd.to_datetime(x.first_month))
+    ours_d, rule_d = d[d.method == OURS].sort_values("first_month"), d[d.method == RULE].sort_values("first_month")
+    period = "month" if h == 1 else f"{h} months from"
+    fig = go.Figure()
+    fig.add_trace(go.Scatter(x=ours_d.first_month, y=ours_d.actual, mode="lines+markers", name="Actual",
+                             line=dict(color=c.BLUE, width=2), marker=dict(size=6),
+                             hovertemplate="%{x|%b %Y}: <b>%{y:,.0f}</b><extra>Actual</extra>"))
+    fig.add_trace(go.Scatter(x=ours_d.first_month, y=ours_d.forecast, mode="lines+markers", name="Our forecast",
+                             line=dict(color=c.ORANGE, width=2, dash="dash"), marker=dict(size=6),
+                             customdata=ours_d.error_pct,
+                             hovertemplate="%{x|%b %Y}: <b>%{y:,.0f}</b> (%{customdata:+.1f}%)<extra>Our forecast</extra>"))
+    fig.add_trace(go.Scatter(x=rule_d.first_month, y=rule_d.forecast, mode="lines", name="Simple rule",
+                             line=dict(color=c.MUTED, width=1.5, dash="dot"), customdata=rule_d.error_pct,
+                             hovertemplate="%{x|%b %Y}: <b>%{y:,.0f}</b> (%{customdata:+.1f}%)<extra>Simple rule</extra>"))
+    st.markdown(f"##### Forecast against what happened ({WHAT[h].lower()})")
+    t.show(c.style(fig, height=340, legend=True, y_title="Vehicles" + (" per month" if h == 1 else f", {h} months")),
+           key=f"tata_fc_vs_actual_{choice}_{h}")
+    st.caption("Each point: the forecast made just before " + ("that month" if h == 1 else "those months start")
+               + ", using only the data known then. x = " + ("the month" if h == 1 else "the first month of the total")
+               + ". Simple rule = the same month(s) last year.")
+
+    fig = go.Figure(go.Bar(x=ours_d.first_month, y=ours_d.error_pct, name="Our forecast", marker_color=c.ORANGE,
+                           hovertemplate="%{x|%b %Y}: <b>%{y:+.1f}%</b><extra></extra>"))
+    fig.add_hline(y=0, line_color=c.AXIS, line_width=1)
+    st.markdown("##### Miss each time (+ = too high, − = too low)")
+    fig = c.style(fig, height=260, y_title="% of actual")
+    fig.update_yaxes(ticksuffix="%")
+    t.show(fig, key=f"tata_fc_misses_{choice}_{h}")
+
+    by_year = fa[fa.horizon_months == h].pivot_table(index="period", columns="method",
+                                                      values=["forecasts", "mape", "mae", "rmse", "bias_pct"])
+    order = sorted([p for p in by_year.index if p != "All"]) + ["All"]
+    by_year = by_year.reindex(order)
+    span = {p: f"{p} · {2000 + int(p[2:]) - 1}–{p[2:]}" for p in order if p != "All"}
+    st.markdown("##### By financial year")
+    st.dataframe(pd.DataFrame({
+        "Starting in": [span.get(p, "All years") for p in order],
+        "Forecasts": by_year["forecasts"][OURS].astype(int).values,
+        "Error (ours)": by_year["mape"][OURS].map(lambda v: f"{v:.1f}%").values,
+        "Error (rule)": by_year["mape"][RULE].map(lambda v: f"{v:.1f}%").values,
+        "Avg miss": by_year["mae"][OURS].map(c.fmt_int).values,
+        "RMSE": by_year["rmse"][OURS].map(c.fmt_int).values,
+        "Bias": by_year["bias_pct"][OURS].map(lambda v: f"{v:+.1f}%").values,
+        "Ours better?": ["yes" if a < b - 0.05 else "level" if abs(a - b) <= 0.05 else "no"
+                         for a, b in zip(by_year["mape"][OURS], by_year["mape"][RULE])]}),
+        hide_index=True, width="stretch")
+    st.caption("Starting in = the financial year (April to March) of the first forecast month. Error = MAPE; "
+               "rule = the simple rule; Avg miss and RMSE in vehicles, for our method. Rows with few forecasts (the "
+               "first and the current year) move a lot from one forecast to the next.")
+
+st.markdown("##### Every horizon at a glance")
 b = bt[bt.measure == choice]
 ours, simple = b[b.method == "average of three"].set_index("horizon_months"), \
     b[b.method == "same month last year"].set_index("horizon_months")
@@ -150,3 +229,16 @@ with st.expander("How the forecast is made"):
         "growth too far).\n"
         "- **Ranges:** sized from the method's own past errors, the same width up and down.\n"
         "- **Electric vehicles** are a young, fast-changing market, so their ranges are much wider.")
+with st.expander("What the accuracy measures mean"):
+    st.markdown(
+        "- **Average error (MAPE, mean absolute percentage error):** how far off the forecast was, as a % of what "
+        "really happened, averaged. 8% = on average 8 vehicles off for every 100 sold.\n"
+        "- **Average miss (MAE, mean absolute error):** the same in vehicles.\n"
+        "- **RMSE (root mean square error):** also in vehicles, but big misses count more. When it is well above "
+        "the average miss, a few months were missed badly (here: the months after the GST cut).\n"
+        "- **Bias:** the average miss *with* its sign. A forecast can have a small bias and still miss a lot (misses "
+        "both ways cancel out); a large bias means it keeps leaning one way.\n"
+        "- **Simple rule:** next months = the same months last year. A forecast method is only worth using if it "
+        "beats this.\n"
+        "- All figures come from replaying the past with the data known at the time, so no forecast saw the "
+        "numbers it is judged against.")

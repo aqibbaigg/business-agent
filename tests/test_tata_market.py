@@ -768,3 +768,25 @@ def test_validation_has_no_failures():
     docs = read_sql("SELECT kind, source_file FROM tata_market.source_documents WHERE kind = 'tata_presentation'")
     used = read_sql("SELECT DISTINCT source_file FROM tata_market.financials_presentation")
     assert set(used.source_file) <= set(docs.source_file)               # every deck behind the Financials page
+
+
+@pytest.mark.db
+@pytest.mark.slow
+def test_forecast_accuracy_every_horizon():
+    from streamlit.testing.v1 import AppTest
+
+    from db import read_sql
+    fa = read_sql("SELECT * FROM tata_market.forecast_accuracy WHERE period = 'All'")
+    at = AppTest.from_file(str(ROOT_APP / "app.py"), default_timeout=300)
+    at.run()
+    at.switch_page("views/tata_forecast.py")
+    at.run()
+    for series in ("pv_domestic", "cv_domestic", "ev_total"):
+        at.segmented_control(key="tata_fc_series").set_value(series).run()
+        for h in (1, 3, 6, 9, 12):
+            at.segmented_control(key="tata_fc_acc_horizon").set_value(h).run()
+            assert not at.exception, (series, h, [e.message for e in at.exception])
+            tiles = {m.label: m.value for m in at.metric}
+            row = fa[(fa.measure == series) & (fa.horizon_months == h) & (fa.method == "average of three")].iloc[0]
+            assert tiles["Average error (MAPE)"] == f"{row.mape:.1f}%"
+            assert tiles["Bias"] == f"{row.bias_pct:+.1f}%"

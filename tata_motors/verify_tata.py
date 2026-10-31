@@ -13,7 +13,8 @@ Every month is printed several times, by independent documents:
 For each month and measure the readings are compared: values within 0.5% (or 2 units) agree. The value
 kept is the first available of release > release_ly > release_pm > siam > prose, and its status is
   verified   at least two independent readings agree
-  conflict   readings disagree (the kept value is still the preferred source; flagged for review)
+  conflict   readings disagree (kept: the reading that adds up with the month's other figures, else the
+             preferred source; flagged for review)
   single     only one reading
 A month with no reading is listed as missing; nothing is filled in.
 
@@ -147,6 +148,24 @@ def fill_from_quarters(t):
     print(f"Printed quarter totals: {agree_n} of {checked} quarters add up from their months (within 0.5%)")
 
 
+def keep_what_adds_up(t):
+    """Two documents disagree on cars or trucks for a month: keep the reading that adds up with the month's other
+    complete readings (cars + trucks = total), whatever its source. E.g. Aug 2018 cars: Tata's Aug 2019 release
+    restated them as 17,351; SIAM's 18,420 + trucks 39,859 = the total 58,279 printed at the time."""
+    for x in t[(t.status == "conflict") & t.measure.isin(["pv_domestic", "cv_domestic"])].itertuples():
+        month = t[t.month == x.month].set_index("measure")
+        other = "cv_domestic" if x.measure == "pv_domestic" else "pv_domestic"
+        if not {month.at[other, "status"], month.at["total_domestic", "status"]} <= {"verified", "single"}:
+            continue
+        need = month.at["total_domestic", "value"] - month.at[other, "value"]
+        readings = {s: float(v) for s, v in (r.split("=") for r in x.readings.split("; ")) if s != "siam_incomplete"}
+        fits = [s for s, v in readings.items() if agree(v, need)]
+        if fits and not agree(x.value, need):
+            t.loc[x.Index, ["value", "source"]] = [readings[fits[0]], fits[0]]
+            print(f"  {x.month} {x.measure}: kept {fits[0]} {readings[fits[0]]:g} (adds up to the total) "
+                  f"instead of {x.source} {x.value:g}")
+
+
 def main():
     r = pd.concat([release_readings(), siam_readings(), prose_readings()], ignore_index=True)
     r = r[(r.period >= FIRST) & (r.period <= LAST)]
@@ -178,6 +197,7 @@ def main():
     full = pd.MultiIndex.from_product([months, MEASURES], names=["month", "measure"]).to_frame(index=False)
     t = full.merge(t, on=["month", "measure"], how="left")
     fill_from_quarters(t)
+    keep_what_adds_up(t)
     # derived: after the split there is no combined total (total = PV + CV); a lost PV row is total - CV.
     # An incomplete SIAM total (a row unreadable) is replaced by PV + CV when both come from complete readings
     w = t.pivot(index="month", columns="measure", values="value")
