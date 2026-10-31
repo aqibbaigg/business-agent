@@ -597,8 +597,8 @@ class TestTataMarketSchema:
 
 @pytest.mark.db
 @pytest.mark.slow
-@pytest.mark.parametrize("page", ["tata_sales", "tata_market", "tata_models", "tata_financials", "tata_growth",
-                                  "tata_forecast", "tata_quality"])
+@pytest.mark.parametrize("page", ["tata_executive", "tata_sales", "tata_market", "tata_models", "tata_financials",
+                                  "tata_growth", "tata_forecast", "tata_quality"])
 def test_tata_page_runs_without_errors(page):
     from streamlit.testing.v1 import AppTest
 
@@ -790,3 +790,58 @@ def test_forecast_accuracy_every_horizon():
             row = fa[(fa.measure == series) & (fa.horizon_months == h) & (fa.method == "average of three")].iloc[0]
             assert tiles["Average error (MAPE)"] == f"{row.mape:.1f}%"
             assert tiles["Bias"] == f"{row.bias_pct:+.1f}%"
+
+
+def _executive():
+    sys.path.insert(0, str(ROOT_APP))
+    import executive
+    return executive
+
+
+def test_executive_insights():
+    x = _executive()
+    suv = {"name": "SUVs", "tata_growth": 39, "group_growth": 77, "share0": 33.0, "share1": 25.9, "fy0": "FY23",
+           "fy1": "FY26", "gainer": ("Maruti Suzuki", 5.8)}
+    small = {"name": "Small cars", "tata_growth": -26, "group_growth": -18, "share0": 14.1, "share1": 12.6,
+             "fy0": "FY23", "fy1": "FY26", "gainer": None}
+    stock = {"status": "above usual", "months": "Jul–Sep 2026", "added": 17881, "rank": 2, "years": 9}
+    facts = {"sales": {"pv_domestic": {"months": "Jul–Sep 2026", "now": 196674, "before": 150000},
+                       "cv_domestic": {"months": "Jul–Sep 2026", "now": 100, "before": 100}},
+             "losing": [suv, small], "dealer": {"pv": stock, "cv": dict(stock, status="usual")},
+             "forecast": {"pv_domestic": {"status": "watch", "one_way": "too low", "total": 813000},
+                          "cv_domestic": {"status": "on track", "one_way": None, "total": 475000}},
+             "profit": {"pv": {"quarter": "Apr–Jun 2026", "revenue_growth": 64.8, "ebit_margin": -0.5,
+                               "ebit_margin_before": -2.8}},
+             "share": {"cars": {"period": "FY27 so far", "share": 14.0, "before": 12.5, "rank": 2}}}
+    out = x.insights(facts)
+    titles = [i["title"] for i in out]
+    # the headline joins growing car sales, the SUV share and the dealer stock; each is said once
+    assert titles[0] == "Car sales are growing, but SUV share is under pressure"
+    assert "the 2nd highest for those months in 9 years" in out[0]["text"]
+    assert "SUVs: losing ground" not in titles and "Dealers are holding more cars than usual" not in titles
+    assert "The whole market is shrinking too" in out[titles.index("Small cars: losing ground")]["text"]
+    assert "may also be low" in out[titles.index("Car forecast: recent misses are larger than usual")]["text"]
+    assert "Truck forecast: recent misses are larger than usual" not in titles      # on track
+    assert "The car business is growing faster than its profit" in titles            # revenue +65%, EBIT margin < 0
+    assert [i["level"] for i in out][-1] == "good"                                     # warnings first
+    # no headline when car sales are not growing: the SUV finding and the dealer stock stand on their own
+    facts["sales"]["pv_domestic"]["before"] = 200000
+    titles = [i["title"] for i in x.insights(facts)]
+    assert "SUVs: losing ground" in titles and "Dealers are holding more cars than usual" in titles
+    items = [{"level": "watch", "title": str(i)} for i in range(9)] + [{"level": "good", "title": "g"}]
+    assert [i["level"] for i in x.pick(items)] == ["watch"] * 7 + ["good"]             # good news always shown
+
+
+@pytest.mark.db
+@pytest.mark.slow
+def test_quality_page_shows_the_checks():
+    from streamlit.testing.v1 import AppTest
+    at = AppTest.from_file(str(ROOT_APP / "app.py"), default_timeout=300)
+    at.run()
+    at.switch_page("views/tata_quality.py")
+    at.run()
+    assert not at.exception, [e.message for e in at.exception]
+    tiles = {m.label: m.value for m in at.metric}
+    assert tiles["Failures"] == "0"
+    grid = at.dataframe[0].value
+    assert "Tata Motors" in set(grid.Company) and "FY26" in grid.columns

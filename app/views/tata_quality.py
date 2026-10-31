@@ -48,6 +48,42 @@ k[2].metric("Documents read", f"{(docs.status == 'ok').sum():,} of {len(docs):,}
 k[3].metric("Disagreements", f"{(w.status == 'conflict').sum()}", icon=":material/rule:",
             help="Months where two documents differ (all companies); listed below")
 
+# --- checks on every figure (validate_tata.py, the pipeline's last step) -----------------------------------------
+built = t.sql("SELECT COUNT(*) AS n FROM information_schema.tables WHERE table_schema = :s "
+              "AND table_name = 'validation_checks'", {"s": t.SCHEMA})
+if int(built.n.iloc[0]):
+    v = t.sql(f"SELECT * FROM {t.SCHEMA}.validation_checks")
+    c.section("Checks on every figure", "After each refresh, every number the pages show is worked out again from the "
+              "raw data, without the code that made it, and compared", icon="check")
+    n = v.status.value_counts()
+    k = st.columns(4)
+    k[0].metric("Checks passed", f"{n.get('PASS', 0)} of {len(v[v.status != 'INFO'])}", icon=":material/task_alt:")
+    k[1].metric("Explained exceptions", f"{n.get('WARN', 0)}", icon=":material/info:",
+                help="Known differences with a reason, listed in the table (e.g. a year with unreadable scans)")
+    k[2].metric("Failures", f"{n.get('FAIL', 0)}", icon=":material/error:",
+                help="A failure stops the refresh, so the pages never show numbers that disagree")
+    k[3].metric("Last refresh", f"{t.last_load():%d %b %Y}", icon=":material/update:",
+                help=f"Database built {t.last_load():%d %b %Y, %H:%M}; checks run "
+                     f"{pd.Timestamp(v.checked_at.max()):%d %b %Y, %H:%M}")
+    RESULT = {"PASS": "✅ Pass", "WARN": "⚠️ Explained", "FAIL": "❌ Fail", "INFO": "ℹ️ Count"}
+    with st.expander(f"All {len(v)} checks, by page", icon=":material/checklist:"):
+        st.table(pd.DataFrame({"Page": v.area.values, "Check": v.check_name.values,
+                               "Result": v.status.map(RESULT).values, "What was compared": v.detail.values}))
+
+    c.section("Completeness by financial year", "Share of months with a usable value, each company's main figures "
+              "(April to March; the current year counts the months so far)", icon="calendar")
+    m = w[w.apply(lambda r: r.measure in MAIN.get(r.symbol, []), axis=1)].copy()
+    m["fy"] = m.month.map(lambda d: f"FY{(d.year + (d.month >= 4)) % 100:02d}")
+    m["usable"] = m.status.isin(t.COUNTED) & m.units.notna()
+    m = m[m.status != "not listed"]                                    # Hyundai before its listing (Oct 2024)
+    grid = m.groupby([m.symbol.map(t.COMPANY), "fy"]).usable.mean().unstack()
+    st.dataframe(grid.map(lambda p: "" if pd.isna(p) else f"{p:.0%}").rename_axis("Company").reset_index(),
+                 hide_index=True, width="stretch")
+    st.caption("100% = every month of the year read from a document. Gaps are mostly scanned PDFs (pictures without "
+               "text) in 2015–2019; Hyundai is counted from its stock-exchange listing in October 2024. Main figures: "
+               "Tata cars and trucks, Maruti cars, Mahindra cars and small trucks, Hyundai cars, Ashok Leyland and "
+               "Eicher trucks.")
+
 c.section("Tata at a glance", "Passenger (PV) and commercial (CV) vehicles, every month since April 2015", icon="shield")
 cols = st.columns([1, 2.2])
 with cols[0]:
