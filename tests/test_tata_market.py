@@ -23,6 +23,8 @@ try:
     iv = load_module("tata_motors/intake_vahan.py", "tata_intake_vahan")
     ep = load_module("tata_motors/extract_presentations.py", "tata_extract_presentations")
     vt = load_module("tata_motors/validate_tata.py", "tata_validate")
+    rf = load_module("tata_motors/refresh.py", "tata_refresh")
+    cn = load_module("tata_motors/collect_nse_filings.py", "tata_collect_nse")
 finally:
     sys.modules.pop("common")
     if _app_common is not None:
@@ -845,3 +847,35 @@ def test_quality_page_shows_the_checks():
     assert tiles["Failures"] == "0"
     grid = at.dataframe[0].value
     assert "Tata Motors" in set(grid.Company) and "FY26" in grid.columns
+
+
+def test_refresh_compares_before_and_after():
+    before = pd.DataFrame({"symbol": ["TATA"] * 3, "month": ["2026-07", "2026-08", "2026-09"],
+                           "units": [100.0, 200.0, None], "status": ["single", "single", "missing"]})
+    after = pd.DataFrame({"symbol": ["TATA"] * 4, "month": ["2026-07", "2026-08", "2026-09", "2026-10"],
+                          "units": [100.0, 210.0, 300.0, 400.0], "status": ["verified", "single", "single", "single"]})
+    got = rf.compare(before, after, ["symbol", "month"], "units", "status").set_index("item").change.to_dict()
+    assert got == {"TATA 2026-07": "now verified", "TATA 2026-08": "changed", "TATA 2026-09": "added",
+                   "TATA 2026-10": "added"}
+    gone = rf.compare(after, before, ["symbol", "month"], "units", "status").set_index("item").change.to_dict()
+    assert gone["TATA 2026-10"] == "removed" and gone["TATA 2026-09"] == "removed"
+    assert rf.compare(before, before, ["symbol", "month"], "units", "status").empty       # nothing changed
+
+
+def test_index_update_keeps_each_filing_once():
+    old = [{"symbol": "TMPV", "seq_id": "1", "attchmntFile": "a.pdf"}, {"symbol": "TMPV", "seq_id": "2", "attchmntFile": "b.pdf"}]
+    new = [{"symbol": "TMPV", "seq_id": 2, "attchmntFile": "b.pdf"}, {"symbol": "TMCV", "seq_id": 2, "attchmntFile": "b.pdf"},
+           {"symbol": "TMPV", "seq_id": "3", "attchmntFile": "c.pdf"}]
+    rows = cn.merge_index(old, new)
+    assert [(r["symbol"], str(r["seq_id"])) for r in rows] == [("TMPV", "1"), ("TMPV", "2"), ("TMCV", "2"), ("TMPV", "3")]
+
+
+@pytest.mark.db
+def test_refresh_history_survives_a_rebuild():
+    # load_db reloads the refresh log written by refresh.py, so the Data Quality page keeps every refresh
+    from db import read_sql
+    path = ld.EXTRACTED / "refresh_log.csv"
+    history = read_sql("SELECT * FROM tata_market.refresh_history")
+    if path.exists():
+        assert len(history) == len(pd.read_csv(path))
+    assert set(history.status) <= {"ok", "validation failed", "failed during the rebuild"}

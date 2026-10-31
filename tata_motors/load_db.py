@@ -185,6 +185,23 @@ def registrations():
     return reg[reg_cols], f[file_cols]
 
 
+REFRESH_COLS = {
+    "refresh_log.csv": ["run_at", "finished_at", "status", "new_files", "new_documents", "values_added",
+                        "values_changed", "registrations_added", "figures_added", "checks_pass", "checks_warn",
+                        "checks_fail", "report_file", "note"],
+    "refresh_changes.csv": ["run_at", "area", "item", "change", "before", "after"]}
+
+
+def refresh_log(name):
+    """The monthly refreshes so far (refresh.py writes these files; they outlive every database rebuild)."""
+    path = EXTRACTED / name
+    d = pd.read_csv(path, dtype={"before": "string", "after": "string"}) if path.exists()         else pd.DataFrame(columns=REFRESH_COLS[name])
+    for col in ("run_at", "finished_at"):
+        if col in d:
+            d[col] = pd.to_datetime(d[col])
+    return d[REFRESH_COLS[name]]
+
+
 def tables():
     companies = pd.DataFrame(COMPANIES, columns=["symbol", "company", "vehicles", "listed_from", "note"])
     companies["listed_from"] = pd.to_datetime(companies.listed_from).dt.date
@@ -206,6 +223,8 @@ def tables():
                                            "presentation_files.csv", "siam_files.csv"]),
         ("registrations_monthly", reg, present("vahan_registrations.csv")),
         ("vahan_files", vahan_files, present("vahan_files.csv")),
+        ("refresh_history", refresh_log("refresh_log.csv"), present("refresh_log.csv")),
+        ("refresh_changes", refresh_log("refresh_changes.csv"), present("refresh_changes.csv")),
     ]
 
 

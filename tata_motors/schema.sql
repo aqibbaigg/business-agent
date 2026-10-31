@@ -140,3 +140,29 @@ CREATE TABLE tata_market.load_runs (
     input_sha256 TEXT NOT NULL,
     PRIMARY KEY (loaded_at, table_name, input_file)
 );
+
+CREATE TABLE tata_market.refresh_history (        -- one row per monthly refresh (refresh.py), from refresh_log.csv
+    run_at              TIMESTAMP PRIMARY KEY,
+    finished_at         TIMESTAMP,
+    status              TEXT NOT NULL,             -- ok / validation failed / failed at <step>
+    new_files           INTEGER,                   -- downloaded from NSE in this run
+    new_documents       INTEGER,                   -- documents listed for the first time
+    values_added        INTEGER,                   -- monthly sales values that were empty or new
+    values_changed      INTEGER,                   -- monthly sales values that differ from before
+    registrations_added INTEGER,                   -- VAHAN company-months added
+    figures_added       INTEGER,                   -- financial figures (presentations) added
+    checks_pass         INTEGER,
+    checks_warn         INTEGER,
+    checks_fail         INTEGER,
+    report_file         TEXT,
+    note                TEXT
+);
+
+CREATE TABLE tata_market.refresh_changes (        -- what each refresh added or changed, from refresh_changes.csv
+    run_at  TIMESTAMP NOT NULL,
+    area    TEXT NOT NULL,                         -- sales / registrations / financials / documents
+    item    TEXT NOT NULL,                         -- e.g. 'TATA pv_domestic 2026-10'
+    change  TEXT NOT NULL CHECK (change IN ('added', 'changed', 'removed', 'now verified')),
+    before  TEXT,
+    after   TEXT
+);

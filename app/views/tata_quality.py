@@ -84,6 +84,34 @@ if int(built.n.iloc[0]):
                "Tata cars and trucks, Maruti cars, Mahindra cars and small trucks, Hyundai cars, Ashok Leyland and "
                "Eicher trucks.")
 
+refreshed = t.sql("SELECT COUNT(*) AS n FROM information_schema.tables WHERE table_schema = :s "
+                  "AND table_name = 'refresh_history'", {"s": t.SCHEMA})
+if int(refreshed.n.iloc[0]):
+    rh = t.sql(f"SELECT * FROM {t.SCHEMA}.refresh_history ORDER BY run_at DESC")
+    c.section("Monthly refreshes", "What each refresh downloaded, added and changed. Run "
+              "`python tata_motors/refresh.py` once a month's filings are out", icon="calendar")
+    if rh.empty:
+        st.caption("No refresh has run yet: the data was built with the pipeline directly.")
+    else:
+        st.dataframe(pd.DataFrame({
+            "When": pd.to_datetime(rh.run_at).dt.strftime("%d %b %Y, %H:%M").values,
+            "Result": rh.status.map({"ok": "✅ ok"}).fillna("❌ " + rh.status).values,
+            "New files": rh.new_files.values, "New documents": rh.new_documents.values,
+            "Sales values added": rh.values_added.values, "Sales values changed": rh.values_changed.values,
+            "VAHAN months added": rh.registrations_added.values, "Financial figures added": rh.figures_added.values,
+            "Checks passed": [f"{p} (+{w} explained, {f} failed)" for p, w, f in
+                              zip(rh.checks_pass, rh.checks_warn, rh.checks_fail)]}),
+            hide_index=True, width="stretch")
+        latest = t.sql(f"SELECT area, item, change, before, after FROM {t.SCHEMA}.refresh_changes "
+                       "WHERE run_at = (SELECT MAX(run_at) FROM " + t.SCHEMA + ".refresh_changes)")
+        if len(latest):
+            with st.expander(f"Changes in the latest refresh ({len(latest)})", icon=":material/difference:"):
+                st.dataframe(latest.rename(columns=str.capitalize), hide_index=True, width="stretch")
+        st.caption("VAHAN (the government's registration database) asks for a CAPTCHA, so its reports are exported "
+                   "by hand before a refresh: Maker × Month, the current financial year, Four Wheeler and Goods "
+                   "Vehicle, saved to the Downloads folder. The refresh files them and says how far they reach. "
+                   "Every refresh first backs up the Tata tables, and a failed check stops it.")
+
 c.section("Tata at a glance", "Passenger (PV) and commercial (CV) vehicles, every month since April 2015", icon="shield")
 cols = st.columns([1, 2.2])
 with cols[0]:

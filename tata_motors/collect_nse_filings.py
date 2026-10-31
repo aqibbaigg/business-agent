@@ -14,6 +14,8 @@ official archive. Two groups, each with its own folder in TATA_RAW_DIR:
 
     python collect_nse_filings.py index [tata|competitors]        every filing since April 2015 ->
                                                                    <folder>/index.csv + a count per year and kind
+    python collect_nse_filings.py update [tata|competitors]       only the last UPDATE_DAYS of filings, merged into
+                                                                   the saved index (the monthly refresh uses this)
     python collect_nse_filings.py reclassify [tata|competitors]   re-label the saved index (no request to NSE)
     python collect_nse_filings.py download sales|financials [tata|competitors]
                                      attachments of DOWNLOAD_KINDS[...] -> <folder>/files/<kind>/
@@ -44,6 +46,7 @@ GROUPS = {
                                 "EICHERMOT": date(2015, 4, 1)}},
 }
 WINDOW_DAYS = 91
+UPDATE_DAYS = 150          # a refresh re-reads about five months: late filings and revised attachments are caught
 FIELDS = ["symbol", "an_dt", "desc", "attchmntText", "attchmntFile", "sm_name", "seq_id", "kind"]
 # first match wins; text = subject + description + file name, lower case. Checked against the subjects:
 # some monthly releases never say "sales" ("M&HCV, Passenger Cars and Exports drive growth", "Records a
@@ -113,11 +116,23 @@ def save_index(rows, group):
         w.writerows(rows)
 
 
-def build_index(group="tata"):
+def merge_index(old, new):
+    """Saved index rows + newly fetched ones; a filing already saved (same symbol, sequence and file) is kept once."""
+    out, seen = [], set()
+    for r in list(old) + list(new):
+        key = (r["symbol"], str(r.get("seq_id")), r.get("attchmntFile"))
+        if key not in seen:
+            seen.add(key)
+            out.append(r)
+    return out
+
+
+def build_index(group="tata", since=None):
+    """Every filing from each symbol's start date (or from `since`, for an update)."""
     s = session(REFERER)
     rows, seen = [], set()
     for symbol, start in GROUPS[group]["symbols"].items():
-        for a, b in windows(start, date.today()):
+        for a, b in windows(max(start, since) if since else start, date.today()):
             params = {"index": "equities", "symbol": symbol,                 # requests encodes "M&M"
                       "from_date": a.strftime("%d-%m-%Y"), "to_date": b.strftime("%d-%m-%Y")}
             r = polite_get(s, API, params=params)
@@ -135,8 +150,21 @@ def build_index(group="tata"):
                 row.update(symbol=symbol, kind=classify(x, group))
                 rows.append(row)
             print(f"  {symbol} {a}..{b}: {len(data)} filings")
+    if since:
+        return rows
     save_index(rows, group)
     print(f"\nSaved {len(rows)} filings to {index_path(group)}")
+    return rows
+
+
+def update_index(group="tata"):
+    """Fetch the last UPDATE_DAYS only and add what is new to the saved index."""
+    with index_path(group).open(encoding="utf-8") as f:
+        old = list(csv.DictReader(f))
+    new = build_index(group, since=date.today() - timedelta(days=UPDATE_DAYS))
+    rows = merge_index(old, new)
+    save_index(rows, group)
+    print(f"\n{len(rows) - len(old)} new filings; {len(rows)} in {index_path(group)}")
     return rows
 
 
@@ -243,11 +271,13 @@ if __name__ == "__main__":
     group = next((a for a in args[1:] if a in GROUPS), "tata")
     if step == "index":
         coverage(build_index(group), group)
+    elif step == "update":
+        update_index(group)
     elif step == "reclassify":
         coverage(reclassify(group), group)
     elif step == "download":
         kind_group = next((a for a in args[1:] if a in DOWNLOAD_KINDS), "sales")
         download(reclassify(group), kind_group, group)
     else:
-        sys.exit("usage: python collect_nse_filings.py index|reclassify [tata|competitors]\n"
+        sys.exit("usage: python collect_nse_filings.py index|update|reclassify [tata|competitors]\n"
                  "       python collect_nse_filings.py download sales|financials [tata|competitors]")
