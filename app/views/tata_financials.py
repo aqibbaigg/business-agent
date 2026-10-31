@@ -50,40 +50,105 @@ def year_before(quarter):
     return f"FY{int(quarter[2:4]) - 1:02d}{quarter[4:]}"
 
 
+def quarter_before(quarter):
+    """'FY27-Q1' -> 'FY26-Q4', 'FY27-Q3' -> 'FY27-Q2'."""
+    n = int(quarter[-1])
+    return f"FY{int(quarter[2:4]) - 1:02d}-Q4" if n == 1 else f"{quarter[:-1]}{n - 1}"
+
+
 def crore(v):
     """-85 -> '−₹85 cr' (a loss), 17930 -> '₹17,930 cr'."""
     return "—" if pd.isna(v) else f"{'−' if v < 0 else ''}₹{c.fmt_int(abs(v))} cr"
 
 
-# --- latest quarter -------------------------------------------------------------------------------------------
-src = alt if len(alt) and alt.start.max() > d.start.max() else d        # CV: the newest quarter is on the new basis
-now = src.iloc[-1]
-before = src[src.quarter == year_before(now.quarter)]
-before = before.iloc[0] if len(before) else None
-c.section(f"Latest quarter: {t.quarter_text(now.quarter)}", f"{now.quarter}, compared with the same quarter a year "
-          "earlier" + (" (both on TMCV's new basis)" if src is alt else ""), icon="calendar")
-k = st.columns(4)
-k[0].metric("Revenue", crore(now.revenue_crore), icon=":material/payments:",
-            delta=f"{now.revenue_yoy_pct:+.1f}% vs a year earlier" if pd.notna(now.revenue_yoy_pct) else None,
-            help="Revenue from operations, ₹ crore")
-k[1].metric("EBITDA margin", t.pct(now.ebitda_margin_pct, signed=False), icon=":material/donut_large:",
-            delta=f"{now.ebitda_margin_change_pts:+.1f} points" if pd.notna(now.ebitda_margin_change_pts) else None,
-            help=f"EBITDA ₹{c.fmt_int(now.ebitda_crore)} crore ÷ revenue. EBITDA = earnings before interest, tax, "
-                 "depreciation and amortisation")
-ebit_change = now.ebit_margin_pct - before.ebit_margin_pct if before is not None else None
-k[2].metric("EBIT margin", t.pct(now.ebit_margin_pct, signed=False), icon=":material/percent:",
-            delta=f"{ebit_change:+.1f} points" if ebit_change is not None and pd.notna(ebit_change) else None,
-            help="EBIT ÷ revenue. EBIT = earnings before interest and tax (after depreciation)")
-k[3].metric("EBIT", crore(now.ebit_crore), icon=":material/account_balance:",
-            delta=f"{now.ebit_crore - before.ebit_crore:+,.0f} cr vs a year earlier" if before is not None else None)
-if src is alt:
-    st.caption(f"After the October 2025 split the truck company (TMCV) reports on a new basis: its own business "
-               f"in India including the Tata Cummins engine joint operation. The CV-segment figures used before stop "
-               f"at {t.quarter_text(d.quarter.iloc[-1])}; both are drawn below so the change is visible.")
+def change(a, b, margin=False):
+    """From a to b: points for a margin, ₹ crore (and % when both are profits or revenue above 0) for an amount."""
+    if a is None or pd.isna(a) or pd.isna(b):
+        return "—"
+    if margin:
+        return f"{b - a:+.1f} points"
+    text = f"{'+' if b >= a else '-'}₹{c.fmt_int(abs(b - a))} cr"       # ASCII minus: st.metric reads it as down
+    return text + (f" ({100 * (b / a - 1):+.1f}%)" if a > 0 and b > 0 else "")
+
+
+def label(quarter):
+    return f"{t.quarter_text(quarter)} ({quarter})"
+
+
+FIGURES = [("revenue_crore", "Revenue", False), ("ebitda_crore", "EBITDA", False),
+           ("ebitda_margin_pct", "EBITDA margin", True), ("ebit_crore", "EBIT", False),
+           ("ebit_margin_pct", "EBIT margin", True), ("pbt_bei_crore", "PBT (bei)", False)]
+
+# --- one quarter ----------------------------------------------------------------------------------------------
+c.section("Pick a quarter", "Its revenue and profit, compared with the quarter before and the same quarter a year "
+          "earlier", icon="calendar")
+quarters = sorted(set(d.quarter) | set(alt.quarter), key=t.quarter_start, reverse=True)   # newest first
+labels = [label(q) for q in quarters]
+k = st.columns([2, 3])
+picked = k[0].selectbox("Quarter", labels, index=0, key=f"tata_fin_quarter_{biz}",
+                        help="Every figure in this section is for the quarter picked here")
+q = quarters[labels.index(picked)]
+if q in set(d.quarter) and q in set(alt.quarter):            # CV, Jan–Mar 2025 to Oct–Dec 2025: both bases printed
+    basis = k[1].segmented_control("Basis", ["CV segment", "TMCV standalone (new basis)"], default="CV segment",
+                                   key="tata_fin_cv_basis", help="This quarter was printed on both bases") or "CV segment"
+    src = alt if basis.startswith("TMCV") else d
+else:
+    src = d if q in set(d.quarter) else alt
+pick = lambda quarter: src[src.quarter == quarter].iloc[0] if (src.quarter == quarter).any() else None  # noqa: E731
+now, prev, ago = pick(q), pick(quarter_before(q)), pick(year_before(q))
+
+st.caption(f"**{t.quarter_text(q)}** ({q}). The small line under each figure is the change on the same quarter a "
+           "year earlier" + (" (both on TMCV's new basis)." if src is alt else "."))
+TILES = [  # two rows of three: amounts in the middle column, their margins on the right
+    ("revenue_crore", "payments", "Revenue from operations, ₹ crore"),
+    ("ebitda_crore", "savings", "Earnings before interest, tax, depreciation and amortisation, ₹ crore"),
+    ("ebitda_margin_pct", "donut_large", "EBITDA ÷ revenue"),
+    ("pbt_bei_crore", "receipt_long", "Profit before exceptional items and tax, ₹ crore, where the slide prints it"),
+    ("ebit_crore", "account_balance", "Earnings before interest and tax (after depreciation), ₹ crore"),
+    ("ebit_margin_pct", "percent", "EBIT ÷ revenue")]
+NAME = {field: (name, margin) for field, name, margin in FIGURES}
+for row_tiles in (TILES[:3], TILES[3:]):
+    for col, (field, icon, help_text) in zip(st.columns(3), row_tiles):
+        name, margin = NAME[field]
+        delta = change(ago[field], now[field], margin) if ago is not None else "—"
+        col.metric(name, t.pct(now[field], signed=False) if margin else crore(now[field]),
+                   delta=None if delta == "—" else delta, icon=f":material/{icon}:", help=help_text)
+
+
+def cell(row, field, margin):
+    if row is None or pd.isna(row[field]):
+        return "—"
+    return t.pct(row[field], signed=False) if margin else c.fmt_int(row[field])
+
+
+st.dataframe(pd.DataFrame({
+    "Figure": [name for _, name, _ in FIGURES],
+    t.quarter_text(q): [cell(now, f, m) for f, _, m in FIGURES],
+    t.quarter_text(quarter_before(q)): [cell(prev, f, m) for f, _, m in FIGURES],
+    t.quarter_text(year_before(q)): [cell(ago, f, m) for f, _, m in FIGURES],
+    "vs quarter before": [change(prev[f], now[f], m) if prev is not None else "—" for f, _, m in FIGURES],
+    "vs a year earlier": [change(ago[f], now[f], m) if ago is not None else "—" for f, _, m in FIGURES]}),
+    hide_index=True, width="stretch", height=35 * (len(FIGURES) + 1) + 3)
+note = (f"₹ crore; margin = that profit ÷ revenue. PBT (bei) = profit before exceptional items and tax. From Tata's "
+        f"investor presentation for this quarter (file {now.source_file.replace(chr(92), '/').split('/')[-1]}), "
+        "as first reported.")
+if now.restated:
+    note += " A later deck printed a different number for this quarter: see the list at the bottom of the page."
+if prev is None or ago is None:
+    note += (" No comparison where the quarter before or a year earlier wasn't printed on the same basis."
+             if biz == "cv" else " No comparison where the earlier quarter isn't in the presentations read.")
+st.caption(note)
+if biz == "cv":
+    st.caption(f"After the October 2025 split the truck company (TMCV) reports on a new basis: its own business in "
+               f"India including the Tata Cummins engine joint operation. The CV-segment figures used before stop at "
+               f"{t.quarter_text(d.quarter.iloc[-1])}; both are drawn below so the change is visible.")
 
 
 def marks(fig):
-    """The company split (PV and CV) or JLR's cyber incident, on a quarterly chart."""
+    """The picked quarter (shaded), and the company split (PV and CV) or JLR's cyber incident, on a quarterly chart."""
+    start = t.quarter_start(q)
+    fig.add_vrect(x0=start, x1=start + pd.DateOffset(months=3), fillcolor=c.BLUE, opacity=0.1, line_width=0,
+                  layer="below")
     if biz == "jlr":
         fig.add_vrect(x0=CYBER[0], x1=CYBER[1], fillcolor=c.GRID, opacity=0.55, line_width=0, layer="below",
                       annotation_text="Cyber incident", annotation_position="top left",
@@ -100,8 +165,8 @@ def hover_text(frame):
 
 
 # --- revenue --------------------------------------------------------------------------------------------------
-c.section("Revenue every quarter", "₹ crore. Hover a bar for the change on the same quarter a year earlier",
-          icon="bar")
+c.section("Revenue every quarter", "₹ crore. Hover a bar for the change on the same quarter a year earlier; the "
+          "shaded quarter is the one picked above", icon="bar")
 fig = go.Figure(go.Bar(x=d.mid, y=d.revenue_crore, name=SERIES[biz], marker_color=c.BLUE, customdata=hover_text(d),
                        hovertemplate="%{customdata[0]}: <b>₹%{y:,.0f} crore</b><br>%{customdata[1]} vs a year earlier"
                                      "<extra></extra>"))

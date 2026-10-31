@@ -621,10 +621,62 @@ def test_financials_page_every_business():
     for business in ("cv", "jlr", "pv"):
         at.segmented_control(key="tata_fin_business").set_value(business).run()
         assert not at.exception, [e.message for e in at.exception]
-        assert [m.label for m in at.metric] == ["Revenue", "EBITDA margin", "EBIT margin", "EBIT"]
+        assert [m.label for m in at.metric] == ["Revenue", "EBITDA", "EBITDA margin", "PBT (bei)", "EBIT",
+                                                  "EBIT margin"]
         captions = " ".join(x.value for x in at.caption)
         assert ("new basis" in captions or "Standalone (new)" in captions) == (business == "cv")
         assert ("cyber incident" in captions) == (business == "jlr")
+
+
+@pytest.mark.db
+@pytest.mark.slow
+def test_financials_page_any_quarter():
+    # every quarter of every business: the tiles and the comparison table show that quarter's own figures
+    from streamlit.testing.v1 import AppTest
+
+    from db import read_sql
+    fin = read_sql("SELECT * FROM tata_market.analysis_financials").set_index(["business", "quarter"])
+    at = AppTest.from_file(str(ROOT_APP / "app.py"), default_timeout=300)
+    at.run()
+    at.switch_page("views/tata_financials.py")
+    at.run()
+
+    def figures():
+        tiles = {m.label: m.value for m in at.metric}
+        table = at.dataframe[0].value.set_index("Figure")
+        return tiles, table
+
+    def money(v):
+        return f"{'−' if v < 0 else ''}₹{abs(v):,.0f} cr"
+
+    seen = 0
+    for business in ("pv", "cv", "jlr"):
+        at.segmented_control(key="tata_fin_business").set_value(business).run()
+        box = at.selectbox(key=f"tata_fin_quarter_{business}")
+        assert box.value == box.options[0]                                  # newest quarter first
+        for option in box.options:
+            at.selectbox(key=f"tata_fin_quarter_{business}").set_value(option).run()
+            assert not at.exception, (business, option, [e.message for e in at.exception])
+            quarter = option[option.index("(") + 1:-1]
+            bases = [b for b in ([business, "cv_standalone"] if business == "cv" else [business])
+                     if (b, quarter) in fin.index]
+            if len(bases) == 2:                                             # both printed: try each basis
+                choices = {"cv": "CV segment", "cv_standalone": "TMCV standalone (new basis)"}
+            else:
+                assert not any(s.key == "tata_fin_cv_basis" for s in at.segmented_control)
+                choices = {bases[0]: None}
+            for basis, text in choices.items():
+                if text:
+                    at.segmented_control(key="tata_fin_cv_basis").set_value(text).run()
+                row = fin.loc[(basis, quarter)]
+                tiles, table = figures()
+                assert tiles["Revenue"] == money(row.revenue_crore), (basis, quarter)
+                assert tiles["EBIT"] == money(row.ebit_crore), (basis, quarter)
+                assert tiles["EBITDA margin"] == f"{row.ebitda_margin_pct:.1f}%", (basis, quarter)
+                assert tiles["EBIT margin"] == f"{row.ebit_margin_pct:.1f}%", (basis, quarter)
+                assert table.loc["EBITDA", option.split(" (")[0]] == f"{row.ebitda_crore:,.0f}", (basis, quarter)
+                seen += 1
+    assert seen == len(fin.loc[["pv", "cv", "cv_standalone", "jlr"]])       # every printed quarter was looked at
 
 
 @pytest.mark.db
