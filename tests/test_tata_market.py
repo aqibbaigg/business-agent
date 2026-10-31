@@ -621,8 +621,7 @@ def test_financials_page_every_business():
     for business in ("cv", "jlr", "pv"):
         at.segmented_control(key="tata_fin_business").set_value(business).run()
         assert not at.exception, [e.message for e in at.exception]
-        assert [m.label for m in at.metric] == ["Revenue", "EBITDA", "EBITDA margin", "PBT (bei)", "EBIT",
-                                                  "EBIT margin"]
+        assert [m.label for m in at.metric] == ["Revenue", "EBITDA margin", "EBIT margin", "EBIT"]
         captions = " ".join(x.value for x in at.caption)
         assert ("new basis" in captions or "Standalone (new)" in captions) == (business == "cv")
         assert ("cyber incident" in captions) == (business == "jlr")

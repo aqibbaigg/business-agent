@@ -99,20 +99,22 @@ now, prev, ago = pick(q), pick(quarter_before(q)), pick(year_before(q))
 
 st.caption(f"**{t.quarter_text(q)}** ({q}). The small line under each figure is the change on the same quarter a "
            "year earlier" + (" (both on TMCV's new basis)." if src is alt else "."))
-TILES = [  # two rows of three: amounts in the middle column, their margins on the right
-    ("revenue_crore", "payments", "Revenue from operations, ₹ crore"),
-    ("ebitda_crore", "savings", "Earnings before interest, tax, depreciation and amortisation, ₹ crore"),
-    ("ebitda_margin_pct", "donut_large", "EBITDA ÷ revenue"),
-    ("pbt_bei_crore", "receipt_long", "Profit before exceptional items and tax, ₹ crore, where the slide prints it"),
-    ("ebit_crore", "account_balance", "Earnings before interest and tax (after depreciation), ₹ crore"),
-    ("ebit_margin_pct", "percent", "EBIT ÷ revenue")]
+TILES = [("revenue_crore", "payments", "Revenue from operations, ₹ crore"),
+         ("ebitda_margin_pct", "donut_large", "EBITDA ÷ revenue. EBITDA = earnings before interest, tax, depreciation "
+                                              "and amortisation"),
+         ("ebit_margin_pct", "percent", "EBIT ÷ revenue. EBIT = earnings before interest and tax (after depreciation)"),
+         ("ebit_crore", "account_balance", "Earnings before interest and tax, ₹ crore")]
 NAME = {field: (name, margin) for field, name, margin in FIGURES}
-for row_tiles in (TILES[:3], TILES[3:]):
-    for col, (field, icon, help_text) in zip(st.columns(3), row_tiles):
-        name, margin = NAME[field]
-        delta = change(ago[field], now[field], margin) if ago is not None else "—"
-        col.metric(name, t.pct(now[field], signed=False) if margin else crore(now[field]),
-                   delta=None if delta == "—" else delta, icon=f":material/{icon}:", help=help_text)
+for col, (field, icon, help_text) in zip(st.columns(4), TILES):
+    name, margin = NAME[field]
+    if ago is None:
+        delta = "—"
+    elif field == "revenue_crore":                          # a % fits the narrow tile
+        delta = t.pct(100 * (now[field] / ago[field] - 1))
+    else:
+        delta = change(ago[field], now[field], margin)
+    col.metric(name, t.pct(now[field], signed=False) if margin else crore(now[field]),
+               delta=None if delta == "—" else delta, icon=f":material/{icon}:", help=help_text)
 
 
 def cell(row, field, margin):
