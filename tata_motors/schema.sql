@@ -98,7 +98,7 @@ CREATE TABLE tata_market.financials_costs (          -- the lines between revenu
 
 CREATE TABLE tata_market.source_documents (       -- every downloaded file and what could be read from it
     kind         TEXT NOT NULL CHECK (kind IN ('tata_sales_release', 'tata_siam_report', 'competitor_release',
-                                               'tata_results')),
+                                               'tata_results', 'tata_presentation')),
     source_file  TEXT NOT NULL,
     symbol       TEXT,
     filed_at     TIMESTAMP,

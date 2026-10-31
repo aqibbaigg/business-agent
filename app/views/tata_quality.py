@@ -92,7 +92,8 @@ st.dataframe(pd.DataFrame({"Company": conf.symbol.map(t.COMPANY), "Month": conf.
 
 c.section("Documents read", "Every downloaded filing and what could be read from it", icon="table")
 kind = {"tata_sales_release": "Tata sales releases", "tata_siam_report": "Tata SIAM reports",
-        "competitor_release": "Competitor releases", "tata_results": "Tata quarterly results"}
+        "competitor_release": "Competitor releases", "tata_results": "Tata quarterly results",
+        "tata_presentation": "Tata investor presentations"}
 summary = docs.assign(kind=docs.kind.map(kind)).pivot_table(index="kind", columns="status", aggfunc="size",
                                                              fill_value=0)
 summary.insert(0, "Total", summary.sum(axis=1))

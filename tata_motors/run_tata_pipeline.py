@@ -1,6 +1,6 @@
 """
 Tata Motors module — one command for steps 2-6: extract every downloaded filing, verify, load the database,
-analyse, forecast.
+analyse, forecast, and check every figure the pages show (validate_tata.py).
 
     python tata_motors/run_tata_pipeline.py            (from business_agent; stops at the first failing step)
 
@@ -29,6 +29,7 @@ STEPS = [  # (script, reads downloaded files)
     ("load_db.py", False),
     ("analysis.py", False),
     ("forecast.py", False),
+    ("validate_tata.py", False),                # end-to-end check of every page's figures; FAIL stops the run
 ]
 
 

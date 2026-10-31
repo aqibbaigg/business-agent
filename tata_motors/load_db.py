@@ -161,6 +161,10 @@ def documents():
         parts.append(pd.DataFrame({"kind": kind, "source_file": d.source_file, "symbol": d.symbol,
                                    "filed_at": timestamp(d.filed_at), "period": d[period].astype("string"),
                                    "status": d.status, "note": d.note}))
+    p = pd.read_csv(EXTRACTED / "presentation_files.csv")       # investor presentations (the Financials page)
+    parts.append(pd.DataFrame({"kind": "tata_presentation", "source_file": p.source_file, "symbol": p.symbol,
+                               "filed_at": timestamp(p.filed_at), "period": p.quarter.astype("string"),
+                               "status": p.status, "note": p.note}))
     s = pd.read_csv(EXTRACTED / "siam_files.csv")
     parts.append(pd.DataFrame({"kind": "tata_siam_report", "source_file": s.source_file, "symbol": None,
                                "filed_at": pd.NaT, "period": s.period.astype("string"), "status": s.status,
@@ -199,7 +203,7 @@ def tables():
         ("financials_presentation", presentation(), ["presentation_financials.csv"]),
         ("financials_costs", costs(), ["presentation_costs.csv"]),
         ("source_documents", documents(), ["sales_files.csv", "competitor_files.csv", "financial_files.csv",
-                                           "siam_files.csv"]),
+                                           "presentation_files.csv", "siam_files.csv"]),
         ("registrations_monthly", reg, present("vahan_registrations.csv")),
         ("vahan_files", vahan_files, present("vahan_files.csv")),
     ]

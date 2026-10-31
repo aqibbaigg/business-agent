@@ -22,6 +22,7 @@ try:
     sys.modules["extract_vahan"] = vh                              # intake_vahan imports it by this name
     iv = load_module("tata_motors/intake_vahan.py", "tata_intake_vahan")
     ep = load_module("tata_motors/extract_presentations.py", "tata_extract_presentations")
+    vt = load_module("tata_motors/validate_tata.py", "tata_validate")
 finally:
     sys.modules.pop("common")
     if _app_common is not None:
@@ -739,3 +740,31 @@ def test_whole_market_year_slider():
     assert not at.exception, [e.message for e in at.exception]
     share = [m for m in at.metric if m.label.startswith(f"Tata's share, {last[:4]}")]
     assert share and ("same months" in share[0].delta or "so far" not in last)   # a part-year compares like months
+
+
+def test_validation_status_rules():
+    vt.checks.clear()
+    vt.check("A", "agrees", [], "ok")
+    vt.check("A", "known exception", [], "ok", warn=["FY20: explained"])
+    vt.check("A", "disagrees", ["FY21: 5 vs 6"], "ok", warn=["FY20: explained"])     # a real problem beats a known one
+    vt.check("A", "a count", [], "12 gaps", info=True)
+    assert [c["status"] for c in vt.checks] == ["PASS", "WARN", "FAIL", "INFO"]
+    assert "FY21: 5 vs 6" in vt.checks[2]["detail"]
+    vt.checks.clear()
+    assert vt.quarter_months("FY27-Q1")[0] == pd.Timestamp("2026-04-01")
+    assert vt.quarter_months("FY26-Q4")[-1] == pd.Timestamp("2026-03-01")
+    assert vt.fy_of("2026-03-01") == "FY26" and vt.fy_of("2026-04-01") == "FY27"
+
+
+@pytest.mark.db
+def test_validation_has_no_failures():
+    # the pipeline's last step re-works every page's figures from the base tables: nothing may disagree, and every
+    # area of the app is covered
+    from db import read_sql
+    v = read_sql("SELECT * FROM tata_market.validation_checks")
+    assert not (v.status == "FAIL").any(), v[v.status == "FAIL"].detail.tolist()
+    assert set(v.area) == {"Sales", "Market share", "Model mix", "Financials", "Growth", "Forecast", "Data quality"}
+    assert (v.status == "PASS").sum() >= 15
+    docs = read_sql("SELECT kind, source_file FROM tata_market.source_documents WHERE kind = 'tata_presentation'")
+    used = read_sql("SELECT DISTINCT source_file FROM tata_market.financials_presentation")
+    assert set(used.source_file) <= set(docs.source_file)               # every deck behind the Financials page

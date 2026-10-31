@@ -25,7 +25,8 @@ The same slides list the costs between revenue and EBITDA (materials, staff, oth
 realised exchange gain / loss, plus grant income). They are read per business and quarter and checked: revenue +
 grant + cost lines = the EBITDA printed on the slide (within 0.5% of revenue).
 
-Output: TATA_RAW_DIR/extracted/presentation_financials.csv and presentation_costs.csv. Run with python -I
+Output: TATA_RAW_DIR/extracted/presentation_financials.csv, presentation_costs.csv and presentation_files.csv
+(every deck opened and what was read from it, for the document list). Run with python -I
 (downloaded PDFs).
 """
 
@@ -153,6 +154,7 @@ COST_ROWS = [("revenue", r"Revenue from operations"), ("grant", r"Grant income\s
              ("other", r"Other expenses(?: \(net\))?"), ("product_dev", r"Product development and engineering expenses"),
              ("fx", r"Exchange gain\s*/?\s*\(?loss\)?\s*\(realized\)"), ("ebitda", r"EBITDA")]
 COST_FIELDS = ["quarter", "business"] + [k for k, _ in COST_ROWS] + ["adds_up", "source_file", "page"]
+FILE_FIELDS = ["source_file", "symbol", "filed_at", "quarter", "status", "note"]
 
 
 def read_costs(text, tmcv=False):
@@ -195,16 +197,23 @@ def write(rows, name, fields):
 
 
 def main():
-    rows, costs = [], []
+    rows, costs, files = [], [], []
     for f in sorted((RAW_DIR / "nse_filings" / "files" / "investor_presentation").glob("*")):
         if f.suffix.lower() != ".pdf":
             continue
+        tmcv = f.name.startswith("TMLCOMMERCIAL_")              # the commercial vehicle company after the split
+        stamp = re.search(r"_(\d{14})_", f.name)              # NSE file names carry the filing time, ddmmyyyyHHMMSS
+        filed = (datetime.strptime(stamp.group(1), "%d%m%Y%H%M%S").strftime("%d-%b-%Y %H:%M:%S") if stamp else "")
+        entry = {"source_file": str(f.relative_to(RAW_DIR)), "symbol": "TMCV" if tmcv else "TMPV", "filed_at": filed,
+                 "quarter": "", "status": "damaged", "note": ""}
+        files.append(entry)
         try:
             doc = pymupdf.open(f)
         except Exception as e:                                    # a damaged file is reported, not fatal
             print(f"  {f.name}: {type(e).__name__}")
+            entry["note"] = type(e).__name__
             continue
-        tmcv = f.name.startswith("TMLCOMMERCIAL_")              # the commercial vehicle company after the split
+        before, before_costs = len(rows), len(costs)
         for pno, page in enumerate(doc, start=1):
             text = page.get_text()
             got = read_pl_page(text) if tmcv else read_page(text)
@@ -212,6 +221,11 @@ def main():
                 rows.append({"quarter": quarter, "business": business, "measure": measure, "value_crore": v,
                              "adds_up": adds, "source_file": str(f.relative_to(RAW_DIR)), "page": pno})
             costs += [{**c, "source_file": str(f.relative_to(RAW_DIR)), "page": pno} for c in read_costs(text, tmcv)]
+        got = rows[before:]
+        own = sorted({r["quarter"] for r in got}, key=lambda q: q[2:4] + q[-1])
+        entry.update(quarter=own[-1] if own else "", status="ok" if got else "no financial table",
+                     note=f"{len(got)} values, {len(costs) - before_costs} cost rows" if got else "")
+    write(files, "presentation_files.csv", FILE_FIELDS)
     out = write(rows, "presentation_financials.csv", FIELDS)
     quarters = sorted({r["quarter"] for r in rows})
     print(f"{len(rows)} values, {len(quarters)} quarters ({quarters[0] if quarters else '-'} .. "
