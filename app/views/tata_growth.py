@@ -142,13 +142,15 @@ said = {
     "losing": lambda: (f"Tata {cmp['tata_growth']:+.0f}% while the group {g.moved(cmp['group_growth'])}: Tata's share "
                        f"fell from {cmp['share0']:.1f}% to {cmp['share1']:.1f}%. "
                        + ("**Partly the market (it shrank), partly Tata (it fell faster).**" if cmp["group_growth"] <= -2
-                          else "**A Tata problem, not a market problem.**")),
+                          else "**The market grew, so the shortfall is specific to Tata.** These figures show "
+                               "where, not why: the checks below narrow it down.")),
     "pace": lambda: f"Tata {cmp['tata_growth']:+.0f}%, the group {cmp['group_growth']:+.0f}%: Tata grew about as fast as "
                     f"the market (share {cmp['share0']:.1f}% → {cmp['share1']:.1f}%).",
     "beating": lambda: f"Tata {cmp['tata_growth']:+.0f}%, the group {cmp['group_growth']:+.0f}%: **Tata grew faster than "
                        f"the market** (share {cmp['share0']:.1f}% → {cmp['share1']:.1f}%).",
     "shrinking": lambda: f"The whole market shrank ({cmp['group_growth']:+.0f}%) and Tata held on (share "
-                         f"{cmp['share0']:.1f}% → {cmp['share1']:.1f}%): **a market problem.**",
+                         f"{cmp['share0']:.1f}% → {cmp['share1']:.1f}%): **the fall comes from the market, "
+                         "not from Tata losing share.**",
     "own": lambda: f"Tata's own sales: {cmp['tata0']:,.0f} → {cmp['tata1']:,.0f} ({cmp['tata_growth']:+.0f}%). No market "
                    "figures to compare with yet.",
     "none": lambda: (f"No full-year figure for Tata in {fy0} (a month could not be read): pick a later first year."
@@ -219,7 +221,7 @@ if sc:
                 delta=f"{now - before:+.1f} vs {fy0}" if before is not None else None,
                 help="Of every 100 vehicles Tata sent to dealers, how many customers registered (VAHAN)")
     badge = {"demand": "red", "supply": "orange", "watch": "orange", "balanced": "green"}[sk]
-    label = {"demand": "Demand problem", "supply": "Supply problem", "watch": "Watch", "balanced": "Balanced"}[sk]
+    label = {"demand": "Points to demand", "supply": "Points to supply", "watch": "Watch", "balanced": "Balanced"}[sk]
     st.markdown(f":{badge}-badge[{label}] {words}")
     st.caption(("Trucks: Tata's figure also holds buses, vans and passenger carriers, which VAHAN counts outside goods "
                 "vehicles, so those are taken out first. " if spec["dealer"] == "cv" else "")

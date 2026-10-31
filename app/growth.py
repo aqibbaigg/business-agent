@@ -133,8 +133,8 @@ def supply(status, per100_now, per100_before=None):
     low = status in ("below usual", "lowest on record")
     fell = per100_before is not None and per100_now < per100_before - 2
     if high and (fell or per100_now < 100):
-        return "demand", ("Customers are taking fewer than Tata sends, and dealers hold more stock than usual: the "
-                          "limit is customer demand, not supply.")
+        return "demand", ("Customers are taking fewer than Tata sends, and dealers hold more stock than usual: this "
+                          "points to customer demand, not supply, as the limit.")
     if low and per100_now > 100:
         return "supply", ("Customers register more than Tata sends and dealer stock is low: supply may be the limit.")
     if high:
