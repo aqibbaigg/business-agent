@@ -25,7 +25,7 @@ LONG = {"pv_domestic": "Passenger vehicles (PV): cars, SUVs (sport utility vehic
 COMPANY = {"TATA": "Tata Motors", "MARUTI": "Maruti Suzuki", "M&M": "Mahindra (M&M)", "HYUNDAI": "Hyundai",
            "ASHOKLEY": "Ashok Leyland", "EICHERMOT": "VECV (Volvo Eicher)"}
 STATUS = {"verified": "Verified: two or more documents agree", "single": "One document only",
-          "conflict": "Documents disagree: first published value kept", "derived": "Worked out from printed totals",
+          "conflict": "Documents disagree: the value that adds up (else the first published) is kept", "derived": "Worked out from printed totals",
           "incomplete": "Incomplete reading: too low, not used", "missing": "Missing: scanned file or no release",
           "not reported": "Not printed by the company", "not listed": "Company not listed yet"}
 STATUS_COLOR = {"verified": c.GOOD, "single": c.BLUE, "derived": c.AQUA, "conflict": c.WARNING,
@@ -92,14 +92,57 @@ def ordinal(n):
     return f"{n}{suffix}"
 
 
-def show(fig, key=None):
+def show(fig, key=None, **kwargs):
     """common.show without the morph animation: with layout.transition set, Plotly leaves the plot's clip
     rectangle ~22 px short of the axis, cutting the last bar of a 12-month chart (measured in Edge). The shared
     style keeps it for the other pages."""
     fig.layout.transition = None
-    return c.show(fig, key=key)
+    return c.show(fig, key=key, **kwargs)
 
 
 def last_load():
     d = sql(f"SELECT MAX(loaded_at) AS t FROM {SCHEMA}.load_runs")
     return pd.Timestamp(d.t.iloc[0])
+
+
+# --- drill-down: click a bar or point to open the level below it ------------------------------------------------
+def drill_path(name):
+    """The values clicked so far in one drill-down chart (kept while the browser tab is open)."""
+    return list(st.session_state.get(f"drill_{name}", []))
+
+
+def drill_to(name, path):
+    """Go to a level. Every step gives the chart a new key, so a chart never comes back with an old click."""
+    st.session_state[f"drill_{name}"] = list(path)
+    st.session_state[f"drill_{name}_n"] = st.session_state.get(f"drill_{name}_n", 0) + 1
+    st.rerun()
+
+
+def drill_chart(fig, name, key):
+    """Draw a clickable chart. Returns the clicked point's customdata (a list), or None when nothing was clicked."""
+    n = st.session_state.get(f"drill_{name}_n", 0)
+    event = show(fig, key=f"{key}_{n}", on_select="rerun", selection_mode="points")
+    points = event.selection.points if event and event.selection else []
+    if not points:
+        return None
+    data = points[0].get("customdata")
+    return list(data) if isinstance(data, (list, tuple)) else [data]
+
+
+def breadcrumb(name, labels):
+    """'All years › FY26 › Mar 2026': each earlier level is a link back to it (shown from the second level on)."""
+    if len(labels) < 2:
+        return
+    path, n = drill_path(name), st.session_state.get(f"drill_{name}_n", 0)
+    with st.container(horizontal=True, vertical_alignment="center", gap="small"):
+        for i, label in enumerate(labels[:-1]):
+            if st.button(label, key=f"crumb_{name}_{i}_{n}", type="tertiary",
+                         icon=":material/arrow_back:" if i == len(labels) - 2 else None):
+                drill_to(name, path[:i])
+            st.markdown("›", width="content")
+        st.markdown(f"**{labels[-1]}**", width="content")
+
+
+def fy_of(month):
+    """Timestamp -> 'FY27' (April to March)."""
+    return f"FY{(month.year + (month.month >= 4)) % 100:02d}"

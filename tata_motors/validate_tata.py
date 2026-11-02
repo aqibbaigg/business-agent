@@ -100,7 +100,7 @@ def load():
     t = {}
     for name in ("wholesale_monthly", "registrations_monthly", "vahan_files", "financials_presentation",
                  "financials_costs", "source_documents", "analysis_fy_summary", "analysis_market_share",
-                 "analysis_registration_share", "analysis_registrations_vs_wholesale", "analysis_model_mix",
+                 "analysis_registration_share", "analysis_registrations_vs_wholesale", "analysis_model_mix", "analysis_model_rows",
                  "analysis_financials", "analysis_cost_shares", "analysis_growth_players", "analysis_growth_supply",
                  "forecast_monthly", "forecast_totals", "forecast_health", "forecast_backtest", "forecast_track",
                  "forecast_accuracy"):
@@ -287,6 +287,12 @@ def model_mix(t):
             bad.append(f"{x.segment} {x.family} {x.period}: quarters {got:,.0f} vs year {x.units:,.0f}")
     check("Model mix", "Quarters add up to the year", bad,
           f"{len(fy)} family-years: the four quarters add up to the year")
+
+    rows = t["analysis_model_rows"].groupby(["segment", "family", "quarter"]).units.sum()
+    q = mix[mix.period_type == "quarter"].set_index(["segment", "family", "period"]).units
+    off = (rows.reindex(q.index).fillna(0) - q).abs()
+    check("Model mix", "Models add up to their family", [f"{k}: {v:,.0f}" for k, v in off[off > 0.5].items()],
+          f"{len(q)} family-quarters: the model rows the page opens add up to the family")
 
     years = fy.groupby(["segment", "period"]).vs_total_pct.first()
     off = years[(years - 100).abs() > 0.5]

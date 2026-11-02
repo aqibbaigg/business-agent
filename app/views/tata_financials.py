@@ -84,6 +84,13 @@ c.section("Pick a quarter", "Its revenue and profit, compared with the quarter b
           "earlier", icon="calendar")
 quarters = sorted(set(d.quarter) | set(alt.quarter), key=t.quarter_start, reverse=True)   # newest first
 labels = [label(q) for q in quarters]
+pending = st.session_state.pop(f"tata_fin_pick_{biz}", None)       # a quarter clicked on a chart below
+if pending and pending[0] in quarters:
+    st.session_state[f"tata_fin_quarter_{biz}"] = label(pending[0])
+    if biz == "cv":
+        st.session_state["tata_fin_cv_basis"] = ("TMCV standalone (new basis)" if pending[1] == "cv_standalone"
+                                                 else "CV segment")
+    st.toast(f"Showing {label(pending[0])} in “Pick a quarter”", icon=":material/touch_app:")
 k = st.columns([2, 3])
 picked = k[0].selectbox("Quarter", labels, index=0, key=f"tata_fin_quarter_{biz}",
                         help="Every figure in this section is for the quarter picked here")
@@ -163,12 +170,20 @@ def marks(fig):
 
 
 def hover_text(frame):
-    return list(zip(frame.quarter.map(t.quarter_text), frame.revenue_yoy_pct.map(t.pct)))
+    """Per point: quarter text, growth, and the quarter + business a click picks."""
+    return list(zip(frame.quarter.map(t.quarter_text), frame.revenue_yoy_pct.map(t.pct), frame.quarter, frame.business))
+
+
+def pick_quarter(hit):
+    """A bar or point was clicked: show that quarter in 'Pick a quarter' at the top of the page."""
+    if hit:
+        st.session_state[f"tata_fin_pick_{biz}"] = hit[2:4]
+        t.drill_to(f"fin_{biz}", [])
 
 
 # --- revenue --------------------------------------------------------------------------------------------------
-c.section("Revenue every quarter", "₹ crore. Hover a bar for the change on the same quarter a year earlier; the "
-          "shaded quarter is the one picked above", icon="bar")
+c.section("Revenue every quarter", "₹ crore. Hover a bar for the change on the same quarter a year earlier; click "
+          "it to show that quarter at the top of the page (shaded here)", icon="bar")
 fig = go.Figure(go.Bar(x=d.mid, y=d.revenue_crore, name=SERIES[biz], marker_color=c.BLUE, customdata=hover_text(d),
                        hovertemplate="%{customdata[0]}: <b>₹%{y:,.0f} crore</b><br>%{customdata[1]} vs a year earlier"
                                      "<extra></extra>"))
@@ -180,23 +195,24 @@ if len(alt):
                                            "%{customdata[1]} vs a year earlier<extra></extra>"))
 fig = marks(c.style(fig, height=360, legend=bool(len(alt)), y_title="₹ crore"))
 fig.update_yaxes(tickformat=",", range=[0, 1.15 * pd.concat([d.revenue_crore, alt.revenue_crore]).max()])  # room for the label
-t.show(fig, key=f"tata_fin_revenue_{biz}")
+pick_quarter(t.drill_chart(fig, f"fin_{biz}", f"tata_fin_revenue_{biz}"))
 
 # --- margins --------------------------------------------------------------------------------------------------
 c.section("Profit margins", "Profit as a share of revenue: EBITDA before depreciation, EBIT after it (both before "
-          "interest and tax)", icon="activity")
+          "interest and tax). Click a point to show that quarter at the top of the page", icon="activity")
 fig = go.Figure()
 for frame, suffix, dash, symbol in ((d, "", "solid", "circle"), (alt, " (TMCV standalone)", "dash", "circle-open")):
     for col, name, color in (("ebitda_margin_pct", "EBITDA margin", c.BLUE), ("ebit_margin_pct", "EBIT margin", c.ORANGE)):
         if len(frame):
             fig.add_trace(go.Scatter(x=frame.mid, y=frame[col], mode="lines+markers", name=name + suffix,
                                      line=dict(color=color, width=2, dash=dash), marker=dict(size=8, symbol=symbol),
-                                     customdata=frame.quarter.map(t.quarter_text),
-                                     hovertemplate="%{customdata}: <b>%{y:.1f}%</b><extra>" + name + suffix + "</extra>"))
+                                     customdata=hover_text(frame),
+                                     hovertemplate="%{customdata[0]}: <b>%{y:.1f}%</b><extra>" + name + suffix
+                                                   + "</extra>"))
 fig.add_hline(y=0, line_color=c.AXIS, line_width=1)
 fig = marks(c.style(fig, height=360, legend=True, y_title="% of revenue"))
 fig.update_yaxes(ticksuffix="%")
-t.show(fig, key=f"tata_fin_margins_{biz}")
+pick_quarter(t.drill_chart(fig, f"fin_{biz}", f"tata_fin_margins_{biz}"))
 if biz == "jlr":
     st.caption("Tata's decks: \"Q2 performance impacted by cyber incident; production restarted from 8 October\" "
                "(Nov 2025) and \"All metrics recovered well in Q4 following the cyber incident\" (May 2026). JLR "

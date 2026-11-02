@@ -27,6 +27,7 @@ Tables written to tata_market (rebuilt each run, after load_db.py):
                                quarterly since; months added up into quarters), per quarter and per financial year, with
                                each family's share of its segment; 'complete' = every month / quarter of the period read;
                                'vs_total_pct' = model rows / Tata's verified total (100 = nothing unreadable)
+  analysis_model_rows          the SIAM rows (category, model names, units) inside each family and quarter
   analysis_financials          per quarter and business (investor presentations, as first reported): revenue, EBITDA,
                                EBIT, PBT (bei), margins, growth on the same quarter a year earlier (same business and
                                basis), whether a later deck restated it, and the official results' revenue to compare.
@@ -422,19 +423,37 @@ def quarter_of_month(month):
     return f"FY{(m.year + (m.month >= 4)) % 100:02d}-Q{(m.month - 4) % 12 // 3 + 1}"
 
 
+def siam_rows():
+    """Tata's SIAM rows sold in India (this year's column), each with its model family and quarter."""
+    s = read_sql(f"SELECT period_type, period, segment, category, models, units FROM {SCHEMA}.siam_model_groups "
+                 "WHERE year_role = 'current' AND measure = 'domestic_sales' AND segment IN ('PV', 'CV')")
+    if s.empty:
+        return s
+    s = s[(s.period_type == "quarter") | (s.period >= "2015-04")].copy()   # March 2015 is before the series starts
+    s["family"] = [model_family(a, b, c) for a, b, c in zip(s.segment, s.category, s.models)]
+    s["quarter"] = [quarter_of_month(p) if t == "month" else p for t, p in zip(s.period_type, s.period)]
+    s["fy"] = s.quarter.str[:4]
+    return s
+
+
+def model_rows():
+    """The SIAM rows inside each family and quarter (the Model Mix page opens a family into them)."""
+    cols = ["segment", "family", "quarter", "category", "models", "units"]
+    s = siam_rows()
+    if s.empty:
+        return pd.DataFrame(columns=cols)
+    s["models"] = s.models.fillna("").str.strip()
+    return s.groupby(cols[:-1], as_index=False).units.sum()[cols]
+
+
 def model_mix(w):
     """w: monthly() wholesale, used to check each period's model rows against Tata's verified total
     ('vs_total_pct' = model rows / verified total, only when every month of the period is verified)."""
     cols = ["segment", "family", "period_type", "period", "units", "segment_units", "share_pct", "parts", "complete",
             "vs_total_pct"]
-    s = read_sql(f"SELECT period_type, period, segment, category, models, units FROM {SCHEMA}.siam_model_groups "
-                 "WHERE year_role = 'current' AND measure = 'domestic_sales' AND segment IN ('PV', 'CV')")
+    s = siam_rows()
     if s.empty:
         return pd.DataFrame(columns=cols)
-    s = s[(s.period_type == "quarter") | (s.period >= "2015-04")]          # March 2015 is before the series starts
-    s["family"] = [model_family(a, b, c) for a, b, c in zip(s.segment, s.category, s.models)]
-    s["quarter"] = [quarter_of_month(p) if t == "month" else p for t, p in zip(s.period_type, s.period)]
-    s["fy"] = s.quarter.str[:4]
     # how many months (monthly era) or quarters a period was built from, per segment
     q_parts = s.groupby(["segment", "quarter"]).apply(
         lambda g: g.period.nunique() if (g.period_type == "month").all() else 3, include_groups=False)
@@ -481,6 +500,7 @@ def main():
            "analysis_registrations_vs_wholesale": registrations_vs_wholesale(w)}
     out["analysis_dealer_stock"] = dealer_stock(out["analysis_registrations_vs_wholesale"])
     out["analysis_model_mix"] = model_mix(w)
+    out["analysis_model_rows"] = model_rows()
     out["analysis_financials"] = financials()
     groups = read_sql(f"SELECT DISTINCT category_group FROM {SCHEMA}.registrations_monthly").category_group
     out["analysis_growth_players"] = growth_players(w, out["analysis_model_mix"], out["analysis_registration_share"])

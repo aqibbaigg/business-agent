@@ -56,13 +56,49 @@ k[2].metric(f"{SEGMENTS[seg].split(' (')[0]} sold in India", c.fmt_int(lq.units.
             delta=f"{100 * (lq.units.sum() / total_before - 1):+.1f}% vs a year earlier" if total_before else None)
 
 bars = lq.iloc[::-1]
-fig = go.Figure(go.Bar(x=bars.units, y=bars.family, orientation="h", marker_color=c.BLUE,
+opened = (t.drill_path(f"mix_{seg}") or [None])[0]
+opened = opened if opened in set(bars.family) else None
+fig = go.Figure(go.Bar(x=bars.units, y=bars.family, orientation="h",
+                       marker_color=[c.ORANGE if f == opened else c.BLUE for f in bars.family],
                        text=[f"{c.fmt_int(u)} ({s:.0f}%)" for u, s in zip(bars.units, bars.share_pct)],
-                       textposition="outside", hovertemplate="%{y}: <b>%{x:,}</b><extra></extra>"))
+                       textposition="outside", customdata=bars.family,
+                       hovertemplate="%{y}: <b>%{x:,}</b><extra></extra>"))
 fig = c.label_room(c.style(fig, height=60 + 52 * len(bars), title=f"{quarter_text(latest)}: vehicles by family"),
                    bars.units, pad=0.35)
 fig.update_layout(margin_r=30)                          # room for the last axis label
-t.show(fig, key=f"tata_mix_latest_{seg}")
+hit = t.drill_chart(fig, f"mix_{seg}", f"tata_mix_latest_{seg}")
+if hit:
+    t.drill_to(f"mix_{seg}", [hit[0]])
+st.caption("Click a family to open it: the models inside it and how it sold every quarter.")
+if opened:
+    t.breadcrumb(f"mix_{seg}", ["All families", opened])
+    rows = t.sql(f"SELECT quarter, category, models, units FROM {t.SCHEMA}.analysis_model_rows "
+                 "WHERE segment = :s AND family = :f AND quarter IN (:a, :b)",
+                 {"s": seg, "f": opened, "a": latest, "b": year_before})
+    detail = rows.pivot_table(index=["category", "models"], columns="quarter", values="units", aggfunc="sum")
+    now = detail[latest] if latest in detail else pd.Series(0.0, index=detail.index)
+    then = detail[year_before] if year_before in detail else pd.Series(float("nan"), index=detail.index)
+    table = pd.DataFrame({"SIAM category": [k[0] for k in detail.index], "Models": [k[1] for k in detail.index],
+                          quarter_text(latest): now.map(c.fmt_int).values,
+                          quarter_text(year_before): then.map(c.fmt_int).values,
+                          "Change": [t.pct(100 * (a / b - 1)) if pd.notna(a) and pd.notna(b) and b else "—"
+                                     for a, b in zip(now, then)]})
+    table = table.iloc[now.fillna(0).argsort()[::-1]]
+    cols = st.columns([1.2, 1])
+    with cols[0]:
+        st.dataframe(table, hide_index=True, width="stretch")
+        st.caption("Rows as Tata's SIAM (Society of Indian Automobile Manufacturers) report prints them: a category "
+                   "is a size or type class, with the models Tata lists in it.")
+    fq = m[(m.period_type == "quarter") & (m.family == opened)].copy()
+    fq["start"] = fq.period.map(t.quarter_start)
+    fq = fq.sort_values("start")
+    fig = go.Figure(go.Bar(x=fq.start + pd.Timedelta(days=45), y=fq.units, marker_color=c.ORANGE,
+                           customdata=list(zip(fq.period.map(quarter_text), fq.share_pct)),
+                           hovertemplate="%{customdata[0]}: <b>%{y:,}</b> (%{customdata[1]:.0f}% of the segment)"
+                                         "<extra></extra>"))
+    with cols[1]:
+        t.show(c.style(fig, height=300, title=f"{opened}: vehicles every quarter", y_title="Vehicles"),
+               key=f"tata_mix_family_{seg}")
 
 # --- share over time: one small chart per family ------------------------------------------------------------
 c.section("How the mix has changed", "Each family's share of Tata's sales, every quarter since April 2015 (quarters "

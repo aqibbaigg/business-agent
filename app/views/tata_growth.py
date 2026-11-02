@@ -168,14 +168,37 @@ if cmp.get("ok"):
     names = ["Other makers (VAHAN)" if p == "OTHERS" else p for p in shown.index]   # VAHAN's own catch-all row
     fig = go.Figure(go.Bar(x=shown.values, y=names, orientation="h", marker_color=colors,
                            text=[f"{v:+.1f}" for v in shown.values], textposition="outside",
+                           customdata=list(shown.index),
                            hovertemplate="%{y}: <b>%{x:+.1f} points</b><extra></extra>"))
     fig = c.label_room(c.style(fig, height=70 + 34 * len(shown), x_title=f"Change in share, {fy0} → {fy1} (points)"),
                        shown.values, pad=0.25)
     fig.update_layout(margin_r=28)                     # room for the last axis label
-    t.show(fig, key=f"tata_growth_who_{seg}")
+    hit = t.drill_chart(fig, f"who_{seg}", f"tata_growth_who_{seg}")
+    if hit:
+        t.drill_to(f"who_{seg}", [hit[0]])
     tg = cmp.get("top_gainer")
     st.markdown((f"**{tg[0]} gained most ({tg[1]:+.1f} points)**; " if tg else "No rival gained share; ")
-                + f"Tata {cmp['share_change']:+.1f} points. Orange = gained, grey = lost, blue = Tata.")
+                + f"Tata {cmp['share_change']:+.1f} points. Orange = gained, grey = lost, blue = Tata. Click a company "
+                "to see its sales and share every year.")
+    who = (t.drill_path(f"who_{seg}") or [None])[0]
+    if who in set(d.player):
+        t.breadcrumb(f"who_{seg}", ["Close", "Other makers (VAHAN)" if who == "OTHERS" else who])
+        who_years = d[d.player.isin({who, "Tata Motors"})].pivot(index="fy", columns="player",
+                                                                  values=["units", "share_pct"])
+        who_cols = st.columns(2)
+        for who_col, field, chart_title, y_axis in ((who_cols[0], "units", "Vehicles a year", "Vehicles"),
+                                                    (who_cols[1], "share_pct", "Share of the group", "% of the group")):
+            fig = go.Figure()
+            for player in dict.fromkeys(["Tata Motors", who]):
+                if player in who_years[field]:
+                    shown_as = "Other makers (VAHAN)" if player == "OTHERS" else player
+                    fig.add_trace(go.Scatter(x=who_years.index, y=who_years[field][player], mode="lines+markers",
+                                             name=shown_as, line=dict(color=c.BLUE if player == "Tata Motors"
+                                                                      else c.ORANGE, width=2),
+                                             hovertemplate="%{x}: <b>%{y:,.1f}</b><extra>" + shown_as + "</extra>"))
+            fig = c.style(fig, height=280, legend=True, title=chart_title, y_title=y_axis)
+            with who_col:
+                t.show(fig, key=f"tata_growth_who_{seg}_{who}_{field}")
 else:
     st.caption("Needs the group's figures for both years.")
 
@@ -188,9 +211,24 @@ if fam is not None and len(fam):
                            text=[f"{v:+.0f}%" for v in show.change_pct], textposition="outside",
                            customdata=list(zip(show.before, show.now)),
                            hovertemplate="%{y}: %{customdata[0]:,.0f} → %{customdata[1]:,.0f} (<b>%{x:+.0f}%</b>)<extra></extra>"))
+    fig.update_traces(customdata=list(zip(show.before, show.now, show.family)))
     fig = c.label_room(c.style(fig, height=70 + 40 * len(show), x_title=f"Change in vehicles sold, {fy0} → {fy1} (%)"),
                        show.change_pct, pad=0.3)
-    t.show(fig, key=f"tata_growth_models_{seg}")
+    hit = t.drill_chart(fig, f"fam_{seg}", f"tata_growth_models_{seg}")
+    if hit:
+        t.drill_to(f"fam_{seg}", [hit[2]])
+    opened = (t.drill_path(f"fam_{seg}") or [None])[0]
+    if opened in set(show.family):
+        t.breadcrumb(f"fam_{seg}", ["Close", opened])
+        fq = t.sql(f"SELECT period, units FROM {t.SCHEMA}.analysis_model_mix WHERE period_type = 'quarter' "
+                   "AND complete AND family = :f", {"f": opened})
+        fq["start"] = fq.period.map(t.quarter_start)
+        fq = fq.sort_values("start")
+        fig = go.Figure(go.Bar(x=fq.start + pd.Timedelta(days=45), y=fq.units, marker_color=c.ORANGE,
+                               customdata=fq.period.map(t.quarter_text),
+                               hovertemplate="%{customdata}: <b>%{y:,}</b><extra></extra>"))
+        t.show(c.style(fig, height=260, title=f"{opened}: vehicles every quarter", y_title="Vehicles"),
+               key=f"tata_growth_family_{seg}_{opened}")
     worst = show.iloc[0]
     st.markdown(f"Falling most: **{worst.family}** ({worst.before:,.0f} → {worst.now:,.0f}, {worst.change_pct:+.0f}%). "
                 "From Tata's own model reports (SIAM, the Society of Indian Automobile Manufacturers), sold in India.")

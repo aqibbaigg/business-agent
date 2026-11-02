@@ -879,3 +879,38 @@ def test_refresh_history_survives_a_rebuild():
     if path.exists():
         assert len(history) == len(pd.read_csv(path))
     assert set(history.status) <= {"ok", "validation failed", "failed during the rebuild"}
+
+
+@pytest.mark.db
+@pytest.mark.slow
+@pytest.mark.parametrize("page,state,expect", [
+    ("tata_sales", {"drill_ev": ["FY26"]}, "All years"),
+    ("tata_sales", {"drill_ev": ["FY26", "2026-03"]}, "EVs, March 2026"),
+    ("tata_sales", {"drill_fy": ["FY26", "pv_domestic"]}, "All years"),
+    ("tata_sales", {"drill_fy": ["FY26", "cv_domestic", "2025-10"]}, "Commercial vehicles (CV), October 2025"),
+    ("tata_sales", {"drill_season": ["pv_domestic", "Oct"]}, "Average year"),
+    ("tata_sales", {"drill_line": ["pv_domestic", "2018-08"]}, "Passenger vehicles (PV), August 2018"),
+    ("tata_market", {"drill_vahan_Four Wheeler": ["Mahindra"]}, "Tata Motors"),
+    ("tata_market", {"drill_peers_pv_tata_maruti_mm": ["MARUTI"]}, "Tata Motors"),
+    ("tata_models", {"drill_mix_PV": ["Nexon & Punch (compact SUVs)"]}, "All families"),
+    ("tata_financials", {"tata_fin_pick_pv": ["FY25-Q3", "pv"]}, "Oct–Dec 2024 (FY25-Q3)"),
+    ("tata_growth", {"tata_growth_segment": "suvs", "drill_who_suvs": ["Maruti Suzuki"]}, "Close"),
+    ("tata_growth", {"tata_growth_segment": "cars", "drill_fam_cars": ["Hatchbacks & sedans"]}, "Close"),
+])
+def test_drill_down_levels(page, state, expect):
+    # a click on a chart stores the path in session state: every level must open from it
+    from streamlit.testing.v1 import AppTest
+    at = AppTest.from_file(str(ROOT_APP / "app.py"), default_timeout=300)
+    for k, v in state.items():
+        at.session_state[k] = v
+    at.run()
+    at.switch_page(f"views/{page}.py")
+    at.run()
+    assert not at.exception, [e.message for e in at.exception]
+    seen = [b.label for b in at.button] + [m.label for m in at.metric] + [s.value for s in at.selectbox]
+    assert expect in seen, seen
+    if state.get("drill_ev") == ["FY26", "2026-03"]:                   # the tile = the database
+        from db import read_sql
+        ev = read_sql("SELECT units FROM tata_market.wholesale_monthly WHERE symbol = 'TATA' AND measure = 'ev_total' "
+                      "AND month = '2026-03-01'").units.iloc[0]
+        assert {m.label: m.value for m in at.metric}["EVs, March 2026"] == f"{ev:,.0f}"

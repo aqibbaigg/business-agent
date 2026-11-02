@@ -48,26 +48,40 @@ else:
     k[1].metric(f"Tata's vehicles, {latest}", c.fmt_int(y[y.symbol == "TATA"].units.iloc[0]), icon=":material/inventory:")
     leader = y.iloc[-1]
     k[2].metric(f"Largest, {latest}", f"{t.COMPANY[leader.symbol]} {leader.share_pct:.1f}%", icon=":material/emoji_events:")
+    picked = (t.drill_path(f"peers_{peer}") or ["TATA"])[0]
+    picked = picked if picked in set(y.symbol) else "TATA"
+    t.breadcrumb(f"peers_{peer}", ["Tata Motors"] + ([t.COMPANY[picked]] if picked != "TATA" else []))
     cols = st.columns([1, 1.4])
     fig = go.Figure(go.Bar(x=y.share_pct, y=y.symbol.map(t.COMPANY), orientation="h",
-                           marker_color=[c.BLUE if s_ == "TATA" else c.AXIS for s_ in y.symbol],
+                           marker_color=[c.BLUE if s_ == "TATA" else c.ORANGE if s_ == picked else c.AXIS
+                                         for s_ in y.symbol],
                            text=[f"{v:.1f}%" for v in y.share_pct], textposition="outside",
-                           customdata=[c.fmt_int(u) for u in y.units],
-                           hovertemplate="%{y}: <b>%{x:.1f}%</b> (%{customdata} vehicles)<extra></extra>"))
+                           customdata=list(zip(y.symbol, [c.fmt_int(u) for u in y.units])),
+                           hovertemplate="%{y}: <b>%{x:.1f}%</b> (%{customdata[1]} vehicles)<extra></extra>"))
     with cols[0]:
-        t.show(c.label_room(c.style(fig, height=300, title=f"{latest} ({t.fy_range(latest)})"), y.share_pct, pad=0.4),
-               key=f"tata_share_bars_{peer}")
-    tm = months[months.symbol == "TATA"].sort_values("month")
-    fig = go.Figure(go.Scatter(x=tm.month, y=tm.share_pct, mode="lines", line=dict(color=c.BLUE, width=1.5),
-                               name="Each month", hovertemplate="%{x|%b %Y}: <b>%{y:.1f}%</b><extra></extra>"))
-    ty = years[years.symbol == "TATA"]
-    fig.add_trace(go.Scatter(x=pd.to_datetime([f"{2000 + int(p[2:4]) - 1}-10-01" for p in ty.period]), y=ty.share_pct,
-                             mode="markers+text", name="Financial year", text=[f"{v:.1f}%" for v in ty.share_pct],
-                             textposition="top center", marker=dict(color=c.INK, size=9),
-                             customdata=ty.period, hovertemplate="%{customdata}: <b>%{y:.1f}%</b><extra></extra>"))
+        hit = t.drill_chart(c.label_room(c.style(fig, height=300, title=f"{latest} ({t.fy_range(latest)})"),
+                                         y.share_pct, pad=0.4), f"peers_{peer}", f"tata_share_bars_{peer}")
+    if hit:
+        t.drill_to(f"peers_{peer}", [] if hit[0] == "TATA" else [hit[0]])
+    fig = go.Figure()
+    for symbol, color in [("TATA", c.BLUE)] + ([(picked, c.ORANGE)] if picked != "TATA" else []):
+        tm = months[months.symbol == symbol].sort_values("month")
+        name = t.COMPANY[symbol]
+        fig.add_trace(go.Scatter(x=tm.month, y=tm.share_pct, mode="lines", line=dict(color=color, width=1.5),
+                                 name=f"{name}, each month",
+                                 hovertemplate="%{x|%b %Y}: <b>%{y:.1f}%</b><extra>" + name + "</extra>"))
+        ty = years[years.symbol == symbol]
+        fig.add_trace(go.Scatter(x=pd.to_datetime([f"{2000 + int(p[2:4]) - 1}-10-01" for p in ty.period]),
+                                 y=ty.share_pct, mode="markers+text", name=f"{name}, financial year",
+                                 text=[f"{v:.1f}%" for v in ty.share_pct], textposition="top center",
+                                 marker=dict(color=c.INK if symbol == "TATA" else color, size=9),
+                                 customdata=ty.period,
+                                 hovertemplate="%{customdata}: <b>%{y:.1f}%</b><extra>" + name + "</extra>"))
+    title = "Tata's share over time" if picked == "TATA" else f"{t.COMPANY[picked]} and Tata: share over time"
     with cols[1]:
-        t.show(c.style(fig, height=300, title="Tata's share over time", legend=True, y_title="% of these companies"),
-               key=f"tata_share_trend_{peer}")
+        t.show(c.style(fig, height=300, title=title, legend=True, y_title="% of these companies"),
+               key=f"tata_share_trend_{peer}_{picked}")
+    st.caption("Click a company's bar to follow its share over time next to Tata's.")
     table = years.pivot(index="period", columns="symbol", values="share_pct")
     table = table[[x for x in ["TATA", "MARUTI", "M&M", "HYUNDAI", "ASHOKLEY", "EICHERMOT"] if x in table]]
     shown = table.map(lambda v: f"{v:.1f}%").rename(columns=t.COMPANY)
@@ -133,27 +147,43 @@ else:
     top = y.head(10)
     bars = pd.concat([top, pd.DataFrame([{"company": "All others", "units": y.units.iloc[10:].sum(),
                                           "share_pct": y.share_pct.iloc[10:].sum()}])]).iloc[::-1]
+    picked = (t.drill_path(f"vahan_{group}") or ["Tata Motors"])[0]
+    picked = picked if picked in set(bars.company) else "Tata Motors"
+    t.breadcrumb(f"vahan_{group}", ["Tata Motors"] + ([picked] if picked != "Tata Motors" else []))
     cols = st.columns([1, 1.3])
     fig = go.Figure(go.Bar(x=bars.share_pct, y=bars.company, orientation="h",
-                           marker_color=[c.BLUE if x == "Tata Motors" else c.AXIS for x in bars.company],
+                           marker_color=[c.BLUE if x == "Tata Motors" else c.ORANGE if x == picked else c.AXIS
+                                         for x in bars.company],
                            text=[f"{v:.1f}%" for v in bars.share_pct], textposition="outside",
-                           customdata=[c.fmt_int(u) for u in bars.units],
-                           hovertemplate="%{y}: <b>%{x:.1f}%</b> (%{customdata} registered)<extra></extra>"))
+                           customdata=list(zip(bars.company, [c.fmt_int(u) for u in bars.units])),
+                           hovertemplate="%{y}: <b>%{x:.1f}%</b> (%{customdata[1]} registered)<extra></extra>"))
     with cols[0]:
-        t.show(c.label_room(c.style(fig, height=420, title=f"{year} ({period_text})"), bars.share_pct, pad=0.3),
-               key=f"tata_vahan_bars_{group}")
+        hit = t.drill_chart(c.label_room(c.style(fig, height=420, title=f"{year} ({period_text})"), bars.share_pct,
+                                         pad=0.3), f"vahan_{group}", f"tata_vahan_bars_{group}")
+    if hit:
+        t.drill_to(f"vahan_{group}", [] if hit[0] == "Tata Motors" else [hit[0]])
     tm = rm[rm.company == "Tata Motors"].sort_values("month")
     fig = go.Figure(go.Scatter(x=tm.month, y=tm.share_pct, mode="lines+markers", line=dict(color=c.BLUE, width=2),
                                marker=dict(size=5), name="Tata Motors",
-                               hovertemplate="%{x|%b %Y}: <b>%{y:.1f}%</b><extra></extra>"))
+                               hovertemplate="%{x|%b %Y}: <b>%{y:.1f}%</b><extra>Tata Motors</extra>"))
+    if picked != "Tata Motors":
+        if picked == "All others":                   # every maker outside this year's top 10
+            pm = rm[~rm.company.isin(set(top.company))].groupby("month", as_index=False).share_pct.sum()
+        else:
+            pm = rm[rm.company == picked].sort_values("month")
+        fig.add_trace(go.Scatter(x=pm.month, y=pm.share_pct, mode="lines+markers", name=picked,
+                                 line=dict(color=c.ORANGE, width=2), marker=dict(size=5),
+                                 hovertemplate="%{x|%b %Y}: <b>%{y:.1f}%</b><extra>" + picked + "</extra>"))
     fig.add_vrect(x0=months[0] - pd.Timedelta(days=15), x1=months[-1] + pd.Timedelta(days=15), fillcolor=c.BLUE,
                   opacity=0.08, line_width=0, annotation_text=year, annotation_position="top left",
                   annotation_font_color=c.INK2)                  # the chosen year
     with cols[1]:
-        fig = c.style(fig, height=420, title="Tata's share of registrations, month by month",
-                      y_title="% of all registrations")
+        fig = c.style(fig, height=420, legend=picked != "Tata Motors", y_title="% of all registrations",
+                      title="Tata's share of registrations, month by month" if picked == "Tata Motors"
+                      else f"{picked} and Tata: share of registrations, month by month")
         fig.update_layout(margin_r=36)                      # room for the last month's label
-        t.show(fig, key=f"tata_vahan_trend_{group}")
+        t.show(fig, key=f"tata_vahan_trend_{group}_{picked}")
+    st.caption("Click a company's bar to follow its share month by month next to Tata's.")
     loaded = t.sql(f"SELECT financial_year FROM {t.SCHEMA}.vahan_files WHERE category_group = :g "
                    "AND status IN ('ok', 'check: rows don''t add up') ORDER BY 1", {"g": group})
     st.caption(f"Loaded for this group: {', '.join(loaded.financial_year) or '—'}. Tata = Tata Motors Passenger "
