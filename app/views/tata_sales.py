@@ -1,5 +1,6 @@
 import importlib
 
+import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
@@ -111,22 +112,47 @@ if len(path) == 2 and path[0] == choice:
 
 # --- financial years -------------------------------------------------------------------------------
 c.section("Financial years", "FY = financial year, April to March (FY26 = Apr 2025 – Mar 2026). A year is "
-          "totalled only when all 12 months were read. Click a bar to see its months, then a month for its detail.",
-          icon="bar")
+          "totalled only when all 12 months were read. Bars = each year, dashed lines = the trend. Click a bar to "
+          "see its months, then a month for its detail.", icon="bar")
 COLOR = {"pv_domestic": c.BLUE, "cv_domestic": c.ORANGE}
 path = t.drill_path("fy")
 if len(path) < 2:                                       # the top level (or a path that lost its series)
     y = fy[fy.measure.isin(["pv_domestic", "cv_domestic"]) & fy.complete].copy()
-    fig = go.Figure()
+    y["n"] = y.fy.str[2:].astype(int)
+    every = [f"FY{n:02d}" for n in range(y.n.min(), y.n.max() + 1)]       # years not fully read stay as gaps
+    fig, said = go.Figure(), []
     for measure in ("pv_domestic", "cv_domestic"):
-        g = y[y.measure == measure]
+        g = y[y.measure == measure].sort_values("n")
         fig.add_trace(go.Bar(x=g.fy, y=g.units, name=t.LABEL[measure], marker_color=COLOR[measure],
                              customdata=list(zip(g.fy, [measure] * len(g), g.fy.map(t.fy_range))),
                              hovertemplate="%{x} (%{customdata[2]}): <b>%{y:,}</b><extra>" + t.LABEL[measure]
                                            + "</extra>"))
-    hit = t.drill_chart(c.style(fig, height=340, legend=True, y_title="Vehicles per year"), "fy", "tata_fy")
-    if hit:
+        if len(g) < 3:
+            continue
+        slope, start = np.polyfit(g.n, g.units, 1)                        # straight line, least squares
+        xs = np.arange(g.n.min(), g.n.max() + 1)
+        trend = start + slope * xs
+        labels = [f"FY{n:02d}" for n in xs]
+        short = t.LABEL[measure].split("(")[-1].rstrip(")")                # 'PV' / 'CV'
+        fig.add_trace(go.Scatter(x=labels, y=trend, mode="lines", line=dict(color="white", width=6),
+                                 showlegend=False, hoverinfo="skip"))    # a light edge keeps the line visible on bars
+        fig.add_trace(go.Scatter(x=labels, y=trend, mode="lines", name=f"{short} trend",
+                                 line=dict(color=COLOR[measure], width=2.5, dash="dash"),
+                                 customdata=[[f, measure, "", "trend"] for f in labels],
+                                 hovertemplate="%{x}: trend <b>%{y:,.0f}</b><extra>" + short + " trend</extra>"))
+        years = g.n.iloc[-1] - g.n.iloc[0]
+        cagr = 100 * ((g.units.iloc[-1] / g.units.iloc[0]) ** (1 / years) - 1) if years else None
+        said.append(f"{short} {slope:+,.0f} vehicles a year"
+                    + (f" (from {g.fy.iloc[0]} to {g.fy.iloc[-1]}: {cagr:+.1f}% a year on average)" if cagr is not None
+                       else ""))
+    fig = c.style(fig, height=360, legend=True, y_title="Vehicles per year")
+    fig.update_xaxes(categoryorder="array", categoryarray=every)
+    hit = t.drill_chart(fig, "fy", "tata_fy")
+    if hit and hit[-1] != "trend":                              # a click on the trend line opens nothing
         t.drill_to("fy", hit[:2])
+    if said:
+        st.caption("Trend (a straight line through the years shown): " + "; ".join(said) + ". Gaps: years with a "
+                   "month that could not be read. The COVID year FY21 (Apr 2020 – Mar 2021) pulls the line down.")
 else:
     year, measure = path[0], path[1]
     t.breadcrumb("fy", ["All years", f"{year} · {t.LABEL[measure]}"]
