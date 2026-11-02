@@ -82,7 +82,13 @@ through `db.py` (`read_table` / `read_sql` / `write_table`).
 ### The easy way: the web app
 
 Double-click **`start_app.bat`** (or run `streamlit run app/app.py` from this
-folder). It opens in your browser at http://localhost:8501:
+folder). It opens in your browser at http://localhost:8501.
+
+**Tata Motors Analytics is a separate app**: double-click **`start_tata.bat`** (or run
+`streamlit run app/tata_app.py --server.port 8502`), at http://localhost:8502. Refresh its data once a
+month with **`refresh_tata.bat`**. Both apps can run at the same time.
+
+The grocery app's pages:
 
 | Page | What it does |
 |---|---|
@@ -130,7 +136,9 @@ text that Streamlit's HTML sanitizer would silently drop.
 
 ```
 business_agent/
-├── start_app.bat                 # Starts the web app (double-click)
+├── start_app.bat                 # Starts the grocery web app (double-click)
+├── start_tata.bat                # Starts the Tata Motors web app (app/tata_app.py)
+├── refresh_tata.bat              # Monthly Tata refresh: new filings, VAHAN exports, rebuild, checks
 ├── app/                          # Web app: app.py (entry), views/ (one file per page),
 │                                 #   common.py (data, charts, background tasks), mapping_builder.py
 ├── config/

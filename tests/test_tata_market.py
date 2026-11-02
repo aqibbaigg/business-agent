@@ -605,7 +605,7 @@ def test_tata_page_runs_without_errors(page):
     from streamlit.testing.v1 import AppTest
 
     from conftest import ROOT
-    at = AppTest.from_file(str(ROOT / "app" / "app.py"), default_timeout=300)
+    at = AppTest.from_file(str(ROOT / "app" / "tata_app.py"), default_timeout=300)
     at.run()
     at.switch_page(f"views/{page}.py")
     at.run()
@@ -617,7 +617,7 @@ def test_tata_page_runs_without_errors(page):
 @pytest.mark.slow
 def test_financials_page_every_business():
     from streamlit.testing.v1 import AppTest
-    at = AppTest.from_file(str(ROOT_APP / "app.py"), default_timeout=300)
+    at = AppTest.from_file(str(ROOT_APP / "tata_app.py"), default_timeout=300)
     at.run()
     at.switch_page("views/tata_financials.py")
     at.run()
@@ -638,7 +638,7 @@ def test_financials_page_any_quarter():
 
     from db import read_sql
     fin = read_sql("SELECT * FROM tata_market.analysis_financials").set_index(["business", "quarter"])
-    at = AppTest.from_file(str(ROOT_APP / "app.py"), default_timeout=300)
+    at = AppTest.from_file(str(ROOT_APP / "tata_app.py"), default_timeout=300)
     at.run()
     at.switch_page("views/tata_financials.py")
     at.run()
@@ -685,7 +685,7 @@ def test_financials_page_any_quarter():
 @pytest.mark.slow
 def test_growth_page_every_view():
     from streamlit.testing.v1 import AppTest
-    at = AppTest.from_file(str(ROOT_APP / "app.py"), default_timeout=300)
+    at = AppTest.from_file(str(ROOT_APP / "tata_app.py"), default_timeout=300)
     at.run()
     at.switch_page("views/tata_growth.py")
     at.run()
@@ -727,7 +727,7 @@ def test_whole_market_year_slider():
     from streamlit.testing.v1 import AppTest
     if not ld.registrations()[0].shape[0]:
         pytest.skip("no VAHAN reports loaded")
-    at = AppTest.from_file(str(ROOT_APP / "app.py"), default_timeout=300)
+    at = AppTest.from_file(str(ROOT_APP / "tata_app.py"), default_timeout=300)
     at.run()
     at.switch_page("views/tata_market.py")
     at.run()
@@ -779,7 +779,7 @@ def test_forecast_accuracy_every_horizon():
 
     from db import read_sql
     fa = read_sql("SELECT * FROM tata_market.forecast_accuracy WHERE period = 'All'")
-    at = AppTest.from_file(str(ROOT_APP / "app.py"), default_timeout=300)
+    at = AppTest.from_file(str(ROOT_APP / "tata_app.py"), default_timeout=300)
     at.run()
     at.switch_page("views/tata_forecast.py")
     at.run()
@@ -838,7 +838,7 @@ def test_executive_insights():
 @pytest.mark.slow
 def test_quality_page_shows_the_checks():
     from streamlit.testing.v1 import AppTest
-    at = AppTest.from_file(str(ROOT_APP / "app.py"), default_timeout=300)
+    at = AppTest.from_file(str(ROOT_APP / "tata_app.py"), default_timeout=300)
     at.run()
     at.switch_page("views/tata_quality.py")
     at.run()
@@ -900,7 +900,7 @@ def test_refresh_history_survives_a_rebuild():
 def test_drill_down_levels(page, state, expect):
     # a click on a chart stores the path in session state: every level must open from it
     from streamlit.testing.v1 import AppTest
-    at = AppTest.from_file(str(ROOT_APP / "app.py"), default_timeout=300)
+    at = AppTest.from_file(str(ROOT_APP / "tata_app.py"), default_timeout=300)
     for k, v in state.items():
         at.session_state[k] = v
     at.run()
@@ -930,7 +930,7 @@ def test_drill_down_levels(page, state, expect):
 def test_drill_down_links_back(state, crumb, back_to):
     # every link in the trail goes back to its own level (a year level holding two values once crashed the page)
     from streamlit.testing.v1 import AppTest
-    at = AppTest.from_file(str(ROOT_APP / "app.py"), default_timeout=300)
+    at = AppTest.from_file(str(ROOT_APP / "tata_app.py"), default_timeout=300)
     for k, v in state.items():
         at.session_state[k] = v
     at.run()
@@ -946,10 +946,32 @@ def test_drill_down_links_back(state, crumb, back_to):
 @pytest.mark.db
 def test_a_broken_drill_path_shows_the_top_level():
     from streamlit.testing.v1 import AppTest
-    at = AppTest.from_file(str(ROOT_APP / "app.py"), default_timeout=300)
+    at = AppTest.from_file(str(ROOT_APP / "tata_app.py"), default_timeout=300)
     at.session_state["drill_fy"] = ["FY26"]                  # what the old year link left behind
     at.session_state["drill_season"] = ["pv_domestic"]
     at.run()
     at.switch_page("views/tata_sales.py")
     at.run()
     assert not at.exception, [e.message for e in at.exception]
+
+
+def test_grocery_and_tata_are_separate_apps():
+    # the grocery app lists no Tata page; the Tata app lists every Tata view and nothing else
+    import re
+    grocery = (ROOT_APP / "app.py").read_text(encoding="utf-8")
+    tata = (ROOT_APP / "tata_app.py").read_text(encoding="utf-8")
+    assert "views/tata_" not in grocery
+    listed = set(re.findall(r'st\.Page\("(views/[^"]+)"', tata))
+    views = {f"views/{p.name}" for p in (ROOT_APP / "views").glob("tata_*.py")}
+    assert listed == views, listed ^ views
+    assert (ROOT / "start_tata.bat").exists() and "tata_app.py" in (ROOT / "start_tata.bat").read_text()
+
+
+@pytest.mark.db
+@pytest.mark.slow
+def test_tata_app_opens_on_the_executive_page():
+    from streamlit.testing.v1 import AppTest
+    at = AppTest.from_file(str(ROOT_APP / "tata_app.py"), default_timeout=300)
+    at.run()
+    assert not at.exception, [e.message for e in at.exception]
+    assert any("Key insights" in m.value for m in at.markdown) or len(at.metric) >= 5

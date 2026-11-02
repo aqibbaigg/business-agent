@@ -602,20 +602,24 @@ def status_bar(parts):
     return f'<div class="ba-segbar">{bar}</div><div class="ba-seg-legend">{legend}</div>'
 
 
-def sidebar_card(name, meta, job):
+def sidebar_card(name, meta, job, label="Loaded dataset", status=None):
+    """The card at the bottom of the sidebar. status = (text, ok) replaces the job line (the Tata app has no jobs)."""
     dot = '<span class="ba-dot{live}" style="background:{c}; color:{c}"></span>'
-    if job and job["state"] == "running":
+    if status:
+        status = dot.format(live="", c=GOOD if status[1] else CRITICAL) + html.escape(status[0])
+    elif job and job["state"] == "running":
         status = (dot.format(live=" ba-dot-live", c=WARNING) + f'{html.escape(job["label"])} · '
                   f'{fmt_elapsed(job["elapsed"])}')
     elif job and job["state"] == "failed":
         status = dot.format(live="", c=CRITICAL) + f'Last task failed: {html.escape(job["label"])}'
     else:
         status = dot.format(live="", c=GOOD) + "Up to date"
-    st.html(f'<div class="ba-side-card"><div class="ba-side-label">Loaded dataset</div>'
+    st.html(f'<div class="ba-side-card"><div class="ba-side-label">{html.escape(label)}</div>'
             f'<div class="ba-side-value">{html.escape(name)}</div><div class="ba-side-meta">{html.escape(meta)}</div>'
             f'<div class="ba-side-status">{status}</div></div>')
 
 
-def footer():
-    st.html('<div class="ba-footer"><span><b>Business Agent</b> · v1.0 · demand, customers and profit in one place'
-            '</span><span>Every figure is re-validated against the raw data after each run</span></div>')
+def footer(name="Business Agent", about="demand, customers and profit in one place",
+           note="Every figure is re-validated against the raw data after each run"):
+    st.html(f'<div class="ba-footer"><span><b>{html.escape(name)}</b> · v1.0 · {html.escape(about)}</span>'
+            f'<span>{html.escape(note)}</span></div>')

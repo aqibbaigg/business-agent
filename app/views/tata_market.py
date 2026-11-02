@@ -47,7 +47,8 @@ else:
                 help=f"{latest} = financial year {t.fy_range(latest)}")
     k[1].metric(f"Tata's vehicles, {latest}", c.fmt_int(y[y.symbol == "TATA"].units.iloc[0]), icon=":material/inventory:")
     leader = y.iloc[-1]
-    k[2].metric(f"Largest, {latest}", f"{t.COMPANY[leader.symbol]} {leader.share_pct:.1f}%", icon=":material/emoji_events:")
+    k[2].metric(f"Largest, {latest}: {t.COMPANY[leader.symbol]}", f"{leader.share_pct:.1f}%",
+                icon=":material/emoji_events:")                      # the name in the label: it never gets cut off
     picked = (t.drill_path(f"peers_{peer}") or ["TATA"])[0]
     picked = picked if picked in set(y.symbol) else "TATA"
     t.breadcrumb(f"peers_{peer}", ["Tata Motors"] + ([t.COMPANY[picked]] if picked != "TATA" else []))

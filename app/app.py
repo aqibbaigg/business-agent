@@ -11,8 +11,9 @@ Pages
   Customers         churn risk, segments and lifetime value; look up any customer
   Profit & Pricing  margins, price sensitivity, a discount what-if simulator, margin leakage
   Data Quality      validation results and the database health check
-  Tata Motors       Sales & Trends, Market Share, Forecast, Data Quality: Tata's monthly sales from stock-exchange
-                    filings (schema tata_market, built by tata_motors/run_tata_pipeline.py; see app/tata.py)
+  Model Health      accuracy against a simple rule, honest ranges, input drift
+
+Tata Motors is a separate app with its own launcher: app/tata_app.py (start_tata.bat).
 
 Look and feel: app/style.css (cards, sidebar, buttons, animations), app/fx.js (rolling numbers, scroll
 reveal, spotlight, ripple), common.page_header / section / step (coloured banners and titles),
@@ -41,18 +42,8 @@ pages = {
     ],
     "Checks": [st.Page("views/quality.py", title="Data Quality", icon=":material/verified:"),
                st.Page("views/health.py", title="Model Health", icon=":material/health_and_safety:")],
-    "Tata Motors": [
-        st.Page("views/tata_executive.py", title="Executive Insights", icon=":material/space_dashboard:"),
-        st.Page("views/tata_sales.py", title="Sales & Trends", icon=":material/directions_car:"),
-        st.Page("views/tata_market.py", title="Market Share", icon=":material/pie_chart:"),
-        st.Page("views/tata_models.py", title="Model Mix", icon=":material/category:"),
-        st.Page("views/tata_financials.py", title="Financials", icon=":material/account_balance:"),
-        st.Page("views/tata_growth.py", title="Growth Opportunities", icon=":material/rocket_launch:"),
-        st.Page("views/tata_forecast.py", title="Forecast", icon=":material/insights:"),
-        st.Page("views/tata_quality.py", title="Data Quality", icon=":material/fact_check:"),
-    ],
 }
-nav = st.navigation(pages, expanded=True)        # every page listed: with 13 pages Streamlit would hide some ("View 3 more")
+nav = st.navigation(pages, expanded=True)        # every page listed (Streamlit hides some behind "View more")
 
 job = c.job_state()
 with st.sidebar:
