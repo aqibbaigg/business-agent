@@ -129,16 +129,19 @@ def drill_chart(fig, name, key):
     return list(data) if isinstance(data, (list, tuple)) else [data]
 
 
-def breadcrumb(name, labels):
-    """'All years › FY26 › Mar 2026': each earlier level is a link back to it (shown from the second level on)."""
+def breadcrumb(name, labels, paths=None):
+    """'All years › FY26 › Mar 2026': each earlier level is a link back to it (shown from the second level on).
+    paths[i] = where label i leads; by default the first i clicked values (one value per level). A level built from
+    two values (a year AND a series) must pass its paths, or its link would keep half of them."""
     if len(labels) < 2:
         return
     path, n = drill_path(name), st.session_state.get(f"drill_{name}_n", 0)
+    paths = paths or [path[:i] for i in range(len(labels))]
     with st.container(horizontal=True, vertical_alignment="center", gap="small"):
         for i, label in enumerate(labels[:-1]):
             if st.button(label, key=f"crumb_{name}_{i}_{n}", type="tertiary",
                          icon=":material/arrow_back:" if i == len(labels) - 2 else None):
-                drill_to(name, path[:i])
+                drill_to(name, paths[i])
             st.markdown("›", width="content")
         st.markdown(f"**{labels[-1]}**", width="content")
 

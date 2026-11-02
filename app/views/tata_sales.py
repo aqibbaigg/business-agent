@@ -115,7 +115,7 @@ c.section("Financial years", "FY = financial year, April to March (FY26 = Apr 20
           icon="bar")
 COLOR = {"pv_domestic": c.BLUE, "cv_domestic": c.ORANGE}
 path = t.drill_path("fy")
-if not path:
+if len(path) < 2:                                       # the top level (or a path that lost its series)
     y = fy[fy.measure.isin(["pv_domestic", "cv_domestic"]) & fy.complete].copy()
     fig = go.Figure()
     for measure in ("pv_domestic", "cv_domestic"):
@@ -130,7 +130,8 @@ if not path:
 else:
     year, measure = path[0], path[1]
     t.breadcrumb("fy", ["All years", f"{year} · {t.LABEL[measure]}"]
-                 + ([f"{pd.Timestamp(path[2] + '-01'):%B %Y}"] if len(path) > 2 else []))
+                 + ([f"{pd.Timestamp(path[2] + '-01'):%B %Y}"] if len(path) > 2 else []),
+                 paths=[[], [year, measure]])                # the year level holds two values
     if len(path) == 2:
         months = d[(d.measure == measure) & d.counted & (d.month.map(t.fy_of) == year)].sort_values("month")
         fig = go.Figure(go.Bar(x=months.month.dt.strftime("%b %Y"), y=months.units, marker_color=COLOR[measure],
@@ -163,7 +164,7 @@ c.section("Which months are strong?", "100 = an average month (COVID months left
           "month to see it in every year.", icon="calendar")
 order = ["Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec", "Jan", "Feb", "Mar"]
 path = t.drill_path("season")
-if not path:
+if len(path) != 2:
     cols = st.columns(2)
     for col, measure in zip(cols, ("pv_domestic", "cv_domestic")):
         g = season[season.measure == measure].set_index("month_name").reindex(order)

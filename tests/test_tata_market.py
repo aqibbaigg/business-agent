@@ -914,3 +914,42 @@ def test_drill_down_levels(page, state, expect):
         ev = read_sql("SELECT units FROM tata_market.wholesale_monthly WHERE symbol = 'TATA' AND measure = 'ev_total' "
                       "AND month = '2026-03-01'").units.iloc[0]
         assert {m.label: m.value for m in at.metric}["EVs, March 2026"] == f"{ev:,.0f}"
+
+
+@pytest.mark.db
+@pytest.mark.slow
+@pytest.mark.parametrize("state,crumb,back_to", [
+    ({"drill_fy": ["FY26", "cv_domestic", "2025-10"]}, "FY26 · Commercial vehicles (CV)", ["FY26", "cv_domestic"]),
+    ({"drill_fy": ["FY26", "cv_domestic", "2025-10"]}, "All years", []),
+    ({"drill_fy": ["FY26", "pv_domestic"]}, "All years", []),
+    ({"drill_ev": ["FY26", "2026-03"]}, "FY26", ["FY26"]),
+    ({"drill_ev": ["FY26", "2026-03"]}, "All years", []),
+    ({"drill_season": ["pv_domestic", "Oct"]}, "Average year", []),
+    ({"drill_line": ["pv_domestic", "2018-08"]}, "Close", []),
+])
+def test_drill_down_links_back(state, crumb, back_to):
+    # every link in the trail goes back to its own level (a year level holding two values once crashed the page)
+    from streamlit.testing.v1 import AppTest
+    at = AppTest.from_file(str(ROOT_APP / "app.py"), default_timeout=300)
+    for k, v in state.items():
+        at.session_state[k] = v
+    at.run()
+    at.switch_page("views/tata_sales.py")
+    at.run()
+    name = next(iter(state))
+    next(b for b in at.button if b.label == crumb).click()
+    at.run()
+    assert not at.exception, [e.message for e in at.exception]
+    assert at.session_state[name] == back_to
+
+
+@pytest.mark.db
+def test_a_broken_drill_path_shows_the_top_level():
+    from streamlit.testing.v1 import AppTest
+    at = AppTest.from_file(str(ROOT_APP / "app.py"), default_timeout=300)
+    at.session_state["drill_fy"] = ["FY26"]                  # what the old year link left behind
+    at.session_state["drill_season"] = ["pv_domestic"]
+    at.run()
+    at.switch_page("views/tata_sales.py")
+    at.run()
+    assert not at.exception, [e.message for e in at.exception]
