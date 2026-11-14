@@ -88,6 +88,22 @@ folder). It opens in your browser at http://localhost:8501.
 `streamlit run app/tata_app.py --server.port 8502`), at http://localhost:8502. Refresh its data once a
 month with **`refresh_tata.bat`**. Both apps can run at the same time.
 
+#### Tata Motors Analytics online (any device, PC can be off)
+
+The online copy runs on **Streamlit Community Cloud** (free; private, viewers invited by email) and reads a copy of
+the Tata data (schema `tata_market` only) in a free cloud PostgreSQL database (**Neon**). Vercel cannot run it: a
+Streamlit app needs a server that stays on with a live connection.
+
+1. Neon: create a project, copy its connection string, and add one line to `.env` (never committed):
+   `CLOUD_DATABASE_URL=postgresql://<user>:<password>@<host>/neondb?sslmode=require`
+2. `python tata_motors/publish_cloud.py` copies the Tata tables up and compares row counts. After that, every
+   `refresh_tata.bat` publishes automatically once its checks have passed.
+3. Push this repository to a **private** GitHub repository.
+4. share.streamlit.io: Create app → the repository, branch `main`, main file `app/tata_app.py`; Advanced settings:
+   the newest Python offered (3.14 matches this PC; 3.12+ needed); Secrets: `.streamlit/secrets.toml.example`
+   with your Neon values. `app/requirements.txt` (next to the entrypoint) is the only list of libraries installed.
+5. Share → invite viewers by email.
+
 The grocery app's pages:
 
 | Page | What it does |

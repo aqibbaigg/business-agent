@@ -13,12 +13,15 @@ Tata Motors module — the monthly refresh: one command once a month's filings a
    exports stay MANUAL: before a refresh, export Maker x Month for the current financial year (Four Wheeler and
    Goods Vehicle) from vahan.parivahan.gov.in into the download folder
  5 run_tata_pipeline.py: extract -> verify -> load -> analysis -> forecast -> validate (a failed check stops it)
- 6 compare with step 2 and report: TATA_RAW_DIR/refresh_reports/refresh_<time>.md, one line in
+ 6 if CLOUD_DATABASE_URL is set in .env: copy tata_market to the cloud database the online app reads
+   (publish_cloud.py), only after a rebuild whose checks all passed
+ 7 compare with step 2 and report: TATA_RAW_DIR/refresh_reports/refresh_<time>.md, one line in
    extracted/refresh_log.csv and the changes in extracted/refresh_changes.csv (both outlive database rebuilds;
    load_db.py loads them into tata_market.refresh_history / refresh_changes, shown on the Data Quality page)
 """
 import argparse
 import csv
+import os
 import shutil
 import subprocess
 import sys
@@ -218,6 +221,11 @@ def main():
         notes.append("VAHAN intake failed")
     print(f"\n{VAHAN_NOTE}")
     ok = run("Rebuild: extract, verify, load, analyse, forecast, validate", [str(HERE / "run_tata_pipeline.py")])
+    if ok and os.getenv("CLOUD_DATABASE_URL"):
+        if run("Publish to the cloud database (the online app)", [str(HERE / "publish_cloud.py")]):
+            notes.append("Published to the cloud database: the online app shows this refresh.")
+        else:
+            notes.append("Publishing to the cloud database failed: the online app still shows the previous data.")
 
     after = snapshot()
     v = read_sql(f"SELECT status, COUNT(*) AS n FROM {SCHEMA}.validation_checks GROUP BY status") if after else None

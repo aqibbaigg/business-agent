@@ -24,6 +24,7 @@ import streamlit as st
 import common as c
 import tata as t
 
+t.secrets_to_env()                             # Streamlit Community Cloud: database settings from the Secrets box
 st.set_page_config(page_title="Tata Motors Analytics", page_icon=str(c.STATIC / "logo_mark.svg"), layout="wide",
                    initial_sidebar_state="expanded")
 c.inject_css()

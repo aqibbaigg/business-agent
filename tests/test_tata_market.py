@@ -25,6 +25,7 @@ try:
     vt = load_module("tata_motors/validate_tata.py", "tata_validate")
     rf = load_module("tata_motors/refresh.py", "tata_refresh")
     cn = load_module("tata_motors/collect_nse_filings.py", "tata_collect_nse")
+    pc = load_module("tata_motors/publish_cloud.py", "tata_publish_cloud")
 finally:
     sys.modules.pop("common")
     if _app_common is not None:
@@ -975,3 +976,26 @@ def test_tata_app_opens_on_the_executive_page():
     at.run()
     assert not at.exception, [e.message for e in at.exception]
     assert any("Key insights" in m.value for m in at.markdown) or len(at.metric) >= 5
+
+
+def test_cloud_publish_copies_only_the_tata_schema():
+    dump, restore = pc.commands("x.dump", "postgresql://u:secret@host/db?sslmode=require")
+    assert dump[dump.index("-n") + 1] == "tata_market" and "secret" not in " ".join(dump)   # local side only
+    assert {"--clean", "--if-exists", "--single-transaction"} <= set(restore)
+    assert restore[restore.index("-d") + 1].startswith("postgresql://")
+
+
+def test_secrets_reach_the_database_settings(monkeypatch):
+    sys.path.insert(0, str(ROOT_APP))
+    import tata
+    for k in ("PGHOST", "PGPASSWORD", "PGSSLMODE"):
+        monkeypatch.delenv(k, raising=False)
+    copied = tata.secrets_to_env({"PGHOST": "cloud.example", "PGPASSWORD": "pw", "PGSSLMODE": "require", "OTHER": "x"})
+    import os
+    assert sorted(copied) == ["PGHOST", "PGPASSWORD", "PGSSLMODE"]
+    assert os.environ["PGHOST"] == "cloud.example" and "OTHER" not in os.environ
+
+    class NoSecrets:                                       # on your PC: no secrets file, nothing changes
+        def items(self):
+            raise FileNotFoundError("no secrets.toml")
+    assert tata.secrets_to_env(NoSecrets()) == []

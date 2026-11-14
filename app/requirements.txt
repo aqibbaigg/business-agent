@@ -1,0 +1,9 @@
+# Tata Motors Analytics on Streamlit Community Cloud (entrypoint app/tata_app.py): only what the Tata app needs.
+# Community Cloud uses this file instead of the root requirements.txt, which also holds the grocery models' libraries.
+streamlit==1.65.0
+pandas==3.0.5
+numpy==2.5.3
+plotly==7.1.0
+SQLAlchemy==2.0.52
+psycopg2-binary==2.9.13          # PostgreSQL driver used by db.py
+python-dotenv==1.2.3             # db.py loads .env when there is one (on your PC)

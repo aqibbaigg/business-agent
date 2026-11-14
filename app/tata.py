@@ -7,6 +7,8 @@ Data is cached for 5 minutes, so a pipeline run from the command line shows up w
 Short forms are always written out once (PV = passenger vehicles ...), as the user asked.
 """
 
+import os
+
 import pandas as pd
 import streamlit as st
 
@@ -149,3 +151,16 @@ def breadcrumb(name, labels, paths=None):
 def fy_of(month):
     """Timestamp -> 'FY27' (April to March)."""
     return f"FY{(month.year + (month.month >= 4)) % 100:02d}"
+
+
+def secrets_to_env(secrets=None):
+    """On Streamlit Community Cloud the database settings (PGHOST, PGPASSWORD, ...) are in the app's Secrets box:
+    copy them to the environment, where db.py looks. On your PC there are no secrets and .env is used instead."""
+    try:
+        items = dict((secrets if secrets is not None else st.secrets).items())
+    except Exception:                                    # no secrets file: running locally
+        return []
+    copied = [k for k, v in items.items() if k.startswith("PG") and isinstance(v, (str, int))]
+    for k in copied:
+        os.environ[k] = str(items[k])
+    return copied
