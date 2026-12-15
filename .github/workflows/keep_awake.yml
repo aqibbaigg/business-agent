@@ -1,0 +1,26 @@
+# Keep the Tata Motors app on Streamlit Community Cloud awake: it sleeps after 12 hours without visitors,
+# so a real browser visits it every 4 hours and wakes it if needed (.github/scripts/keep_awake.py).
+# Works only while the app is public. Run it by hand from the Actions tab: "Keep the Tata app awake" -> Run workflow.
+name: Keep the Tata app awake
+
+on:
+  schedule:
+    - cron: "17 */4 * * *"          # every 4 hours, at 17 minutes past (GitHub may start it a little late)
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  visit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install the browser driver (uses the runner's own Chrome)
+        run: pip install playwright==1.64.1
+      - name: Visit the app
+        run: python .github/scripts/keep_awake.py https://tata-motors-analytics.streamlit.app/
