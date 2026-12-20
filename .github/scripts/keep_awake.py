@@ -6,7 +6,7 @@ Opens the app in a real browser, like a visitor. If it is asleep, presses "Yes, 
 until the app has loaded. Run by .github/workflows/keep_awake.yml every 4 hours; works only while the app is
 PUBLIC (a private app sends visitors to a sign-in page, which this reports instead of passing).
 
-    python .github/scripts/keep_awake.py https://tata-motors-analytics.streamlit.app/
+    python .github/scripts/keep_awake.py https://drivesight-analytics.streamlit.app/
 
 Exit codes: 0 = the app is up (it was awake, or it was woken); 1 = it did not load; 2 = it is private.
 BROWSER_CHANNEL picks the installed browser: chrome (GitHub's runners, the default) or msedge (Windows).
@@ -57,4 +57,4 @@ def main(url):
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1] if len(sys.argv) > 1 else "https://tata-motors-analytics.streamlit.app/"))
+    sys.exit(main(sys.argv[1] if len(sys.argv) > 1 else "https://drivesight-analytics.streamlit.app/"))

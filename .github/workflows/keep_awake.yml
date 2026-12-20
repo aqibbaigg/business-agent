@@ -12,7 +12,7 @@ permissions:
   contents: read
 
 env:
-  APP_URL: https://tata-motors-analytics.streamlit.app/     # the app's address on Streamlit Community Cloud
+  APP_URL: https://drivesight-analytics.streamlit.app/     # the app's address on Streamlit Community Cloud
 
 jobs:
   visit:
