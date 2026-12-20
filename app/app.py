@@ -13,7 +13,7 @@ Pages
   Data Quality      validation results and the database health check
   Model Health      accuracy against a simple rule, honest ranges, input drift
 
-Tata Motors is a separate app with its own launcher: app/tata_app.py (start_tata.bat).
+DriveSight (the Tata Motors case study) is a separate app with its own launcher: app/tata_app.py (start_drivesight.bat).
 
 Look and feel: app/style.css (cards, sidebar, buttons, animations), app/fx.js (rolling numbers, scroll
 reveal, spotlight, ripple), common.page_header / section / step (coloured banners and titles),

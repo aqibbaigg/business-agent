@@ -965,7 +965,7 @@ def test_grocery_and_tata_are_separate_apps():
     listed = set(re.findall(r'st\.Page\("(views/[^"]+)"', tata))
     views = {f"views/{p.name}" for p in (ROOT_APP / "views").glob("tata_*.py")}
     assert listed == views, listed ^ views
-    assert (ROOT / "start_tata.bat").exists() and "tata_app.py" in (ROOT / "start_tata.bat").read_text()
+    assert (ROOT / "start_drivesight.bat").exists() and "tata_app.py" in (ROOT / "start_drivesight.bat").read_text()
 
 
 @pytest.mark.db

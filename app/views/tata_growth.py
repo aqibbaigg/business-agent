@@ -29,11 +29,11 @@ mix = t.sql(f"SELECT segment, family, period, units FROM {t.SCHEMA}.analysis_mod
 BADGE = {"beating": "green", "pace": "orange", "losing": "red", "shrinking": "orange", "own": "gray", "none": "gray"}
 
 c.page_header(
-    "health", "Tata Motors: Growth Opportunities",
+    "health", "DriveSight: Growth Opportunities",
     "Where Tata is losing or winning sales, <b>to whom</b>, <b>what it is worth</b>, and <b>why profit moved</b>. "
     "Built from the same checked numbers as the other pages. The data shows where and how much; it has no prices, "
     "discounts or dealer counts, so for the why it lists what to check.",
-    icon="trending", eyebrow="Tata Motors · where to grow",
+    icon="trending", eyebrow="Tata Motors case study · where to grow",
     chips=["Where", "To whom", "How much", "Why profit moved"])
 
 years = sorted(players.fy.unique())

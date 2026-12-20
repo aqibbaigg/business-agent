@@ -50,7 +50,7 @@ def ready():
 
 def require():
     if not ready():
-        st.info("**The Tata Motors data has not been built yet.** From the `business_agent` folder run "
+        st.info("**The case study data has not been built yet.** From the `business_agent` folder run "
                 "`python tata_motors/run_tata_pipeline.py` (about 4 minutes), then reload this page.",
                 icon=":material/info:")
         st.stop()

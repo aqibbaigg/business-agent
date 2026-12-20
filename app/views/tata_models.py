@@ -16,11 +16,11 @@ mix = t.sql(f"SELECT * FROM {t.SCHEMA}.analysis_model_mix")
 SEGMENTS = {"PV": "Passenger vehicles (PV)", "CV": "Commercial vehicles (CV)"}
 
 c.page_header(
-    "customers", "Tata Motors: Model Mix",
+    "customers", "DriveSight: Model Mix",
     "Which kinds of vehicles Tata actually sells, and how that has changed since 2015. From Tata's own SIAM (Society of "
     "Indian Automobile Manufacturers) reports: <b>monthly until March 2020, quarterly since</b>, sold in India. "
     "Every period is checked against Tata's verified total.",
-    icon="layers", eyebrow="Tata Motors · model families",
+    icon="layers", eyebrow="Tata Motors case study · model families",
     chips=["Nexon & Punch", "Tiago, Tigor, Altroz", "Safari & Harrier", "Ace & Intra", "Heavy trucks"])
 if mix.empty:
     st.info("No model data yet: run the Tata pipeline.", icon=":material/info:")

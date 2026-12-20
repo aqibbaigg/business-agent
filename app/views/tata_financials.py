@@ -30,11 +30,11 @@ CYBER = (pd.Timestamp("2025-07-01"), pd.Timestamp("2026-01-01"))   # JLR product
 
 span = f"{fin.start.min():%b %Y} – {fin.start.max() + pd.DateOffset(months=2):%b %Y}"
 c.page_header(
-    "data", "Tata Motors: Financials",
+    "data", "DriveSight: Financials",
     "Revenue and profit of each business, every quarter, from Tata's own investor presentations, <b>as first "
     "reported</b>. EBITDA = earnings before interest, tax, depreciation and amortisation; EBIT = earnings before "
     "interest and tax; margin = that profit as a share of revenue. Money in ₹ crore (1 crore = 10 million rupees).",
-    icon="dollar", eyebrow="Tata Motors · quarterly results",
+    icon="dollar", eyebrow="Tata Motors case study · quarterly results",
     chips=[span, f"{fin.quarter.nunique()} quarters", f"Data built {t.last_load():%d %b %Y, %H:%M}"])
 
 biz = st.segmented_control("Business", list(BUSINESSES), default="pv", format_func=BUSINESSES.get,

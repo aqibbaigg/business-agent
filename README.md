@@ -84,11 +84,11 @@ through `db.py` (`read_table` / `read_sql` / `write_table`).
 Double-click **`start_app.bat`** (or run `streamlit run app/app.py` from this
 folder). It opens in your browser at http://localhost:8501.
 
-**Tata Motors Analytics is a separate app**: double-click **`start_tata.bat`** (or run
+**DriveSight is a separate app**: an independent case study of Tata Motors built on public stock-exchange filings and VAHAN registrations (not affiliated with or endorsed by Tata Motors). Double-click **`start_drivesight.bat`** (or run
 `streamlit run app/tata_app.py --server.port 8502`), at http://localhost:8502. Refresh its data once a
-month with **`refresh_tata.bat`**. Both apps can run at the same time.
+month with **`refresh_drivesight.bat`**. Both apps can run at the same time.
 
-#### Tata Motors Analytics online (any device, PC can be off)
+#### DriveSight online (any device, PC can be off)
 
 The online copy runs on **Streamlit Community Cloud** (free; private, viewers invited by email) and reads a copy of
 the Tata data (schema `tata_market` only) in a free cloud PostgreSQL database (**Neon**). Vercel cannot run it: a
@@ -97,7 +97,7 @@ Streamlit app needs a server that stays on with a live connection.
 1. Neon: create a project, copy its connection string, and add one line to `.env` (never committed):
    `CLOUD_DATABASE_URL=postgresql://<user>:<password>@<host>/neondb?sslmode=require`
 2. `python tata_motors/publish_cloud.py` copies the Tata tables up and compares row counts. After that, every
-   `refresh_tata.bat` publishes automatically once its checks have passed.
+   `refresh_drivesight.bat` publishes automatically once its checks have passed.
 3. Push this repository to a **private** GitHub repository.
 4. share.streamlit.io: Create app → the repository, branch `main`, main file `app/tata_app.py`; Advanced settings:
    the newest Python offered (3.14 matches this PC; 3.12+ needed); Secrets: `.streamlit/secrets.toml.example`
@@ -153,8 +153,8 @@ text that Streamlit's HTML sanitizer would silently drop.
 ```
 business_agent/
 ├── start_app.bat                 # Starts the grocery web app (double-click)
-├── start_tata.bat                # Starts the Tata Motors web app (app/tata_app.py)
-├── refresh_tata.bat              # Monthly Tata refresh: new filings, VAHAN exports, rebuild, checks
+├── start_drivesight.bat          # Starts DriveSight, the Tata Motors case study app (app/tata_app.py)
+├── refresh_drivesight.bat        # Monthly DriveSight refresh: new filings, VAHAN exports, rebuild, checks
 ├── app/                          # Web app: app.py (entry), views/ (one file per page),
 │                                 #   common.py (data, charts, background tasks), mapping_builder.py
 ├── config/

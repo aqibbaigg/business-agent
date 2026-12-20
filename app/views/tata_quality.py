@@ -32,11 +32,11 @@ def ranges(months):
 tata = w[(w.symbol == "TATA") & w.measure.isin(MAIN["TATA"])]
 good = tata.status.isin(t.COUNTED).mean()
 c.page_header(
-    "quality", "Tata Motors: Data Quality",
+    "quality", "DriveSight: Data Quality",
     "Where every number comes from and how far to trust it. Each month is read from the company's own filing and, "
     "where possible, <b>checked against a second document</b> (the release a year later, Tata's SIAM (Society of "
     "Indian Automobile Manufacturers) report, or printed quarter totals). Nothing is guessed: gaps stay gaps.",
-    icon="shield", eyebrow="Tata Motors · checks",
+    icon="shield", eyebrow="Tata Motors case study · checks",
     chips=[f"{len(docs):,} documents", f"Data built {t.last_load():%d %b %Y, %H:%M}"])
 
 k = st.columns(4)

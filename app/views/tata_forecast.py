@@ -17,11 +17,11 @@ fm["month"] = pd.to_datetime(fm.month)
 made_from = pd.Timestamp(fm.made_from.iloc[0])
 
 c.page_header(
-    "forecast", "Tata Motors: Forecast",
+    "forecast", "DriveSight: Forecast",
     "The next <b>3, 6, 9 and 12 months</b> of Tata's sales in India, with an <b>80% range</b>: the real number "
     "should land inside it about 4 times out of 5. The method was chosen by replaying the past. "
     + t.WHOLESALE_NOTE,
-    icon="target", eyebrow="Tata Motors · forecast",
+    icon="target", eyebrow="Tata Motors case study · forecast",
     chips=[f"From {made_from:%b %Y} data", f"{fm.month.min():%b %Y} – {fm.month.max():%b %Y}",
            "Method: average of three"])
 

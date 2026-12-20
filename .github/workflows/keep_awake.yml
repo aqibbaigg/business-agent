@@ -1,7 +1,7 @@
-# Keep the Tata Motors app on Streamlit Community Cloud awake: it sleeps after 12 hours without visitors,
-# so a real browser visits it every 4 hours and wakes it if needed (.github/scripts/keep_awake.py).
-# Works only while the app is public. Run it by hand from the Actions tab: "Keep the Tata app awake" -> Run workflow.
-name: Keep the Tata app awake
+# Keep DriveSight on Streamlit Community Cloud awake: it sleeps after 12 hours without visitors, so a real
+# browser visits it every 4 hours and wakes it if needed (.github/scripts/keep_awake.py).
+# Works only while the app is public. Run it by hand from the Actions tab: "Keep DriveSight awake" -> Run workflow.
+name: Keep DriveSight awake
 
 on:
   schedule:
@@ -11,8 +11,13 @@ on:
 permissions:
   contents: read
 
+env:
+  APP_URL: https://tata-motors-analytics.streamlit.app/     # the app's address on Streamlit Community Cloud
+
 jobs:
   visit:
+    # only the repository the app is deployed from: the business-agent copy of the code must not run it too
+    if: github.repository != 'aqibbaigg/business-agent'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -23,4 +28,4 @@ jobs:
       - name: Install the browser driver (uses the runner's own Chrome)
         run: pip install playwright==1.64.1
       - name: Visit the app
-        run: python .github/scripts/keep_awake.py https://tata-motors-analytics.streamlit.app/
+        run: python .github/scripts/keep_awake.py "$APP_URL"

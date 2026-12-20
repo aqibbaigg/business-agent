@@ -16,10 +16,10 @@ season = t.sql(f"SELECT * FROM {t.SCHEMA}.analysis_seasonality")
 last = d[d.counted & (d.measure == "pv_domestic")].month.max()
 
 c.page_header(
-    "overview", "Tata Motors: Sales & Trends",
+    "overview", "DriveSight: Sales & Trends",
     "Tata's monthly sales in India since April 2015, read from its own stock-exchange filings and "
     "<b>checked against a second document</b> wherever one exists. " + t.WHOLESALE_NOTE,
-    icon="trending", eyebrow="Tata Motors · wholesale (factory → dealer)",
+    icon="trending", eyebrow="Tata Motors case study · wholesale (factory → dealer)",
     chips=[f"Latest month {last:%b %Y}", f"Apr 2015 – {last:%b %Y}", f"Data built {t.last_load():%d %b %Y}"])
 
 # --- latest month ----------------------------------------------------------------------------------

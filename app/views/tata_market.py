@@ -18,12 +18,12 @@ SETS = {"pv_tata_maruti_mm": "Passenger vehicles (PV): Tata, Maruti Suzuki, Mahi
         "cv_tata_al_vecv_mm": "CV with Mahindra too (until Jul 2025)"}
 
 c.page_header(
-    "profit", "Tata Motors: Market Share",
+    "profit", "DriveSight: Market Share",
     "Tata against the competitors whose monthly sales are filed with the stock exchange. Shares are of "
     "<b>these companies' combined sales</b>, not the whole market: Kia, Toyota, MG (Morris Garages), Honda and "
     "others don't file monthly numbers. For the whole market, see the registrations from VAHAN (government "
     "vehicle registration database) further down.",
-    icon="pie", eyebrow="Tata Motors · wholesale (factory → dealer)",
+    icon="pie", eyebrow="Tata Motors case study · wholesale (factory → dealer)",
     chips=["Maruti Suzuki", "Mahindra (M&M)", "Hyundai", "Ashok Leyland", "VECV (Volvo Eicher)"])
 
 c.section("Share among tracked makers", "Pick a comparison. A year counts only when every company in it has "

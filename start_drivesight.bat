@@ -1,5 +1,5 @@
 @echo off
-rem Tata Motors Analytics — starts the Tata Motors web app and opens it in your browser.
+rem DriveSight (Tata Motors case study) — starts the web app and opens it in your browser.
 rem Keep this window open while you use the app; close it to stop the app.
 rem (The grocery Business Agent is a separate app: start_app.bat. Both can run at the same time.)
 cd /d "%~dp0"

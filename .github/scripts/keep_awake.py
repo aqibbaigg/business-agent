@@ -1,5 +1,6 @@
 """
-Keep the Tata Motors app on Streamlit Community Cloud awake (it sleeps after 12 hours without visitors).
+Keep DriveSight (the Tata Motors case study app) on Streamlit Community Cloud awake (it sleeps after 12 hours
+without visitors).
 
 Opens the app in a real browser, like a visitor. If it is asleep, presses "Yes, get this app back up!" and waits
 until the app has loaded. Run by .github/workflows/keep_awake.yml every 4 hours; works only while the app is

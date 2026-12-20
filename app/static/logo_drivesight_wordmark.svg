@@ -12,5 +12,5 @@
   <polyline points="25,13 31,13 31,19" fill="none" stroke="#fff" stroke-width="3.2"
             stroke-linecap="round" stroke-linejoin="round"/>
   <text x="52" y="26.5" fill="#ffffff" font-family="'Plus Jakarta Sans', 'Segoe UI', system-ui, sans-serif"
-        font-size="19" font-weight="700" letter-spacing="-0.2">Tata Motors Analytics</text>
+        font-size="19" font-weight="700" letter-spacing="-0.2">DriveSight</text>
 </svg>

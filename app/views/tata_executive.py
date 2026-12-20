@@ -29,11 +29,11 @@ fin = t.sql(f"SELECT * FROM {S}.analysis_financials")
 newest_q = max(fin.quarter, key=t.quarter_start)
 
 c.page_header(
-    "overview", "Tata Motors: Executive Insights",
+    "overview", "DriveSight: Executive Insights",
     "The most important findings of every Tata page on one screen: sales, market position, profit, models, the "
     "forecast and the risks to watch, with <b>plain-language observations</b> worked out from the same checked "
     "numbers. Each one links to the page with the detail.",
-    icon="spark", eyebrow="Tata Motors · for management",
+    icon="spark", eyebrow="Tata Motors case study · for management",
     chips=[f"Sales to {last:%b %Y}", f"Results to {t.quarter_text(newest_q)}", f"Data built {t.last_load():%d %b %Y}"])
 
 
